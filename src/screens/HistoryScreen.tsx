@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
 import { Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { supabase } from '../services/supabase';
 
 export default function HistoryScreen({ initialFriend = null, onBack, settledFriends, setSettledFriends, transactions }: any) {
   const [selectedFriend, setSelectedFriend] = useState<any>(initialFriend);
@@ -10,13 +11,41 @@ export default function HistoryScreen({ initialFriend = null, onBack, settledFri
     setSelectedFriend(initialFriend);
   }, [initialFriend]);
 
-  const handleSettleUp = () => {
+  const handleSettleUp = async () => {
+    // 1. Get your own user ID securely from the active session
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) return;
+    const myUserId = session.user.id;
+
+    // 2. Figure out who is paying who to zero out the debt
+    const isTheyOweMe = selectedFriend.isPositive;
+    const payerId = isTheyOweMe ? selectedFriend.friendId : myUserId;
+    const payeeId = isTheyOweMe ? myUserId : selectedFriend.friendId;
+
+    // 3. Send the "Settle Up" transaction to the cloud
+    const { error } = await supabase
+      .from('transactions')
+      .insert([
+        {
+          payer_id: payerId,
+          payee_id: payeeId,
+          amount: selectedFriend.rawAmount,
+          description: 'Settled Up 🎉',
+          status: 'completed' // Instantly completed!
+        }
+      ]);
+
+    if (error) {
+      alert("Error settling up: " + error.message);
+      return;
+    }
+
+    // 4. Keep the local app UI happy while the Brain downloads the new zeroed-out balance
     if (selectedFriend && !settledFriends.includes(selectedFriend.friendId)) {
       setSettledFriends([...settledFriends, selectedFriend.friendId]);
     }
     setSettleModalVisible(false);
   };
-
   const handleBack = () => {
     setSelectedFriend(null); 
     if (onBack) onBack();    

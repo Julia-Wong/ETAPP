@@ -19,62 +19,86 @@ export default function App() {
 
   
 useEffect(() => {
-  let active = true;
+    let active = true;
 
-  const checkSession = async () => {
-    setAuthLoading(true);
+    // This function downloads your real transactions from the cloud
+    const fetchTransactions = async (userId: string) => {
+      const { data, error } = await supabase
+        .from('transactions')
+        .select('*')
+        .or(`payer_id.eq.${userId},payee_id.eq.${userId}`)
+        .order('created_at', { ascending: false });
 
-    const { data: { user: authUser }, error: authError } =
-      await supabase.auth.getUser();
+      if (data && active) {
+        const formattedTx = data.map(tx => {
+          const isOwed = tx.payee_id === userId; // If I am the payee, I am owed money
+          return {
+            id: tx.id,
+            friendId: isOwed ? tx.payer_id : tx.payee_id,
+            initials: '👤', 
+            color: '#6b4eff',
+            name: 'Friend', 
+            handle: '@user',
+            code: '#000000',
+            note: tx.description,
+            amount: `${isOwed ? '+' : '-'}$${tx.amount.toFixed(2)}`,
+            status: isOwed ? 'owes you' : 'you owe',
+            isPositive: isOwed,
+            rawAmount: tx.amount
+          };
+        });
+        setTransactions(formattedTx);
+      }
+    };
 
-    if (!active) return;
+    const checkSession = async () => {
+      setAuthLoading(true);
+      const { data: { user: authUser }, error: authError } = await supabase.auth.getUser();
 
-    if (authError || !authUser) {
-      setIsAuthenticated(false);
-      setNeedsProfile(false);
+      if (!active) return;
+
+      if (authError || !authUser) {
+        setIsAuthenticated(false);
+        setNeedsProfile(false);
+        setAuthLoading(false);
+        return;
+      }
+
+      const { data: profile, error: profileError } = await supabase
+        .from('users')
+        .select('name, email')
+        .eq('id', authUser.id)
+        .maybeSingle();
+
+      if (!active) return;
+
+      if (profileError) {
+        setIsAuthenticated(false);
+        setNeedsProfile(false);
+      } else if (!profile) {
+        setIsAuthenticated(false);
+        setNeedsProfile(true);
+      } else {
+        setUser(profile);
+        setNeedsProfile(false);
+        setIsAuthenticated(true);
+        // Trigger the download once we know who the user is!
+        fetchTransactions(authUser.id);
+      }
       setAuthLoading(false);
-      return;
-    }
+    };
 
-    const { data: profile, error: profileError } = await supabase
-      .from('users')
-      .select('name, email')
-      .eq('id', authUser.id)
-      .maybeSingle();
+    checkSession();
 
-    if (!active) return;
-
-    if (profileError) {
-      console.log('Profile check error:', profileError.message);
-      setIsAuthenticated(false);
-      setNeedsProfile(false);
-    } else if (!profile) {
-      setIsAuthenticated(false);
-      setNeedsProfile(true);
-    } else {
-      setUser(profile);
-      setNeedsProfile(false);
-      setIsAuthenticated(true);
-    }
-
-    setAuthLoading(false);
-  };
-
-  checkSession();
-
-  const { data: { subscription } } =
-    supabase.auth.onAuthStateChange(() => {
-      // Defer database queries outside the auth callback.
-      setTimeout(() => {
-        if (active) checkSession();
-      }, 0);
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(() => {
+      setTimeout(() => { if (active) checkSession(); }, 0);
     });
 
-  return () => {
-    active = false;
-    subscription.unsubscribe();
-  };
-}, []);
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
 
   // --- GLOBAL STATE MEMORY ---
   const [hasPending, setHasPending] = useState(true);

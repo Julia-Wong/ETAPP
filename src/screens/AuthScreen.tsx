@@ -14,6 +14,7 @@ export default function AuthScreen({
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [friendCode, setFriendCode] = useState('');
 
   const displayFirstName = fullName ? fullName.split(' ')[0] : 'Jamie';
 
@@ -26,7 +27,6 @@ export default function AuthScreen({
   };
 
   const handleSignUp = async () => {
-    // 1. Create the secure login account
     const { data: authData, error: authError } = await supabase.auth.signUp({
       email: email,
       password: password,
@@ -34,25 +34,25 @@ export default function AuthScreen({
     
     if (authError) {
       alert(authError.message);
-      return; // Stop here if there's an error
+      return; 
     }
 
-    // 2. Save their actual name to your database table
     if (authData.user) {
+      // Generate the random code and save it to the app's memory
+      const randomCode = '#' + Math.floor(Math.random()*16777215).toString(16).toUpperCase().padStart(6, '0');
+      setFriendCode(randomCode);
+      
       const { error: dbError } = await supabase
         .from('users')
         .insert([
-          { id: authData.user.id, name: fullName, email: email }
+          { id: authData.user.id, name: fullName, email: email, friend_code: randomCode }
         ]);
         
-      if (dbError) {
-        console.log("Error saving name:", dbError.message);
-      }
+      if (dbError) console.log("Error saving name:", dbError.message);
     }
 
-    // 3. Move to the welcome screen
     setView('welcome'); 
-  }; 
+  };
     
   const handleLogin = async () => {
     const { data, error } = await supabase.auth.signInWithPassword({
@@ -280,7 +280,7 @@ export default function AuthScreen({
           <Text style={styles.welcomeSubtitle}>Your unique friend code has been generated. Share it so friends can find you.</Text>
           <View style={styles.welcomeCodeCard}>
             <Text style={styles.welcomeCodeLabel}>YOUR FRIEND CODE</Text>
-            <Text style={styles.welcomeCodeValue}>#JX5303</Text>
+            <Text style={styles.welcomeCodeValue}>{friendCode}</Text>
             <TouchableOpacity style={styles.welcomeCopyBtn}>
               <Ionicons name="copy-outline" size={16} color="white" style={{ marginRight: 6 }} />
               <Text style={styles.welcomeCopyText}>Copy Code</Text>

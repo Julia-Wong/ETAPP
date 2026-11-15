@@ -5,225 +5,122 @@ import { Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View 
 import { supabase } from '../services/supabase';
 
 export default function FriendsScreen({ onNavigate }: any) {
+  const [myUserId, setMyUserId] = useState<string | null>(null);
   const [myFriendCode, setMyFriendCode] = useState('');
-  const handleCopyCode = async () => {
-    if (!myFriendCode) {
-      Alert.alert('Please wait', 'Your friend code is still loading.');
-      return;
-    }
+  const [friendCodeError, setFriendCodeError] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [addCode, setAddCode] = useState('');
+  const [friends, setFriends] = useState<any[]>([]);
 
+  const handleCopyCode = async () => {
+    if (!myFriendCode) return;
     try {
       await Clipboard.setStringAsync(myFriendCode);
       Alert.alert('Copied!', `Copied ${myFriendCode}`);
     } catch (error) {
-      console.log('Clipboard error:', error);
       Alert.alert('Error', 'Could not copy your friend code.');
     }
   };
-  const [friendCodeError, setFriendCodeError] = useState('');
+
+  // 1. Load your profile and your existing friends on startup
+  const fetchFriendsList = async (userId: string) => {
+    const { data: friendships } = await supabase
+      .from('friendships')
+      .select('friend_id')
+      .eq('user_id', userId);
+
+    if (friendships && friendships.length > 0) {
+      const friendIds = friendships.map(f => f.friend_id);
+      
+      const { data: friendProfiles } = await supabase
+        .from('users')
+        .select('*')
+        .in('id', friendIds);
+
+      if (friendProfiles) {
+        const formatted = friendProfiles.map(u => ({
+          id: u.id,
+          initials: u.name ? u.name.substring(0, 2).toUpperCase() : '??',
+          name: u.name,
+          handle: u.friend_code || '@user',
+          code: u.friend_code,
+          color: '#6b4eff'
+        }));
+        setFriends(formatted);
+      }
+    } else {
+      setFriends([]);
+    }
+  };
 
   useEffect(() => {
-    let active = true;
-
-    const loadFriendCode = async () => {
-      const { data: { user }, error: authError } =
-        await supabase.auth.getUser();
-
-      if (!active) return;
-
-      if (authError || !user) {
-        setFriendCodeError('Please sign in again.');
-        return;
-      }
+    const loadProfile = async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      setMyUserId(session.user.id);
 
       const { data, error } = await supabase
         .from('users')
         .select('friend_code')
-        .eq('id', user.id)
+        .eq('id', session.user.id)
         .single();
 
-      if (!active) return;
-
-      if (error || !data?.friend_code) {
-        setFriendCodeError('Could not load friend code.');
-        console.log('Friend code error:', error?.message);
-        return;
+      if (data?.friend_code) {
+        setMyFriendCode(data.friend_code);
       }
-
-      setMyFriendCode(data.friend_code);
-      setFriendCodeError('');
+      
+      fetchFriendsList(session.user.id);
     };
 
-    loadFriendCode();
-
-    return () => {
-      active = false;
-    };
+    loadProfile();
   }, []);
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [addCode, setAddCode] = useState('');
-  
-  const [sentRequests, setSentRequests] = useState<string[]>([]);
-  const [receivedRequests, setReceivedRequests] = useState<string[]>([
-    '8',
-  ]);
+  // 2. The function to search the database and add a new friend
+  const handleAddFriend = async () => {
+    if (!addCode.trim() || !myUserId) return;
+    
+    // Make sure the code always starts with a #
+    let formattedCode = addCode.trim().toUpperCase();
+    if (!formattedCode.startsWith('#')) {
+      formattedCode = '#' + formattedCode;
+    }
 
-  const [friends, setFriends] = useState([
-    { id: '1', initials: 'AR', name: 'Alex Rivera', handle: '@alexr', code: '#AR2934', color: '#9B51E0', amount: '+$25.50', status: 'owes you', isPositive: true, rawAmount: 25.50, note: '"Dinner at Nobu 🍣"' },
-    { id: '2', initials: 'JL', name: 'Jordan Lee', handle: '@jlee', code: '#JL7823', color: '#00C875', amount: '-$45.50', status: 'you owe', isPositive: false, rawAmount: 45.50, note: '"Lunch split 🍜"' },
-    { id: '3', initials: 'SC', name: 'Sam Chen', handle: '@samc', code: '#SC1205', color: '#F5A623', amount: '+$120.00', status: 'owes you', isPositive: true, rawAmount: 120.00, note: '"Rent utilities ⚡"' },
-    { id: '4', initials: 'MW', name: 'Morgan Wu', handle: '@mwu', code: '#MW8834', color: '#FF4D4D', amount: '-$18.75', status: 'you owe', isPositive: false, rawAmount: 18.75, note: '"Coffee run ☕"' },
-    { id: '5', initials: 'CP', name: 'Casey Park', handle: '@caseyp', code: '#CP3304', color: '#00A8FF', amount: '+$22.00', status: 'owes you', isPositive: true, rawAmount: 22.00, note: '"Movie tickets 🎬"' },
-  ]);
-  
-  // Demo users who can be added as friends
-  const availableUsers = [
-    {
-      id: '6',
-      initials: 'TS',
-      name: 'Taylor Swift',
-      handle: '@taylor',
-      code: '#TS1234',
-      color: '#9B51E0',
-      amount: '$0.00',
-      status: 'settled',
-      isPositive: true,
-      rawAmount: 0,
-      note: 'No transactions yet',
-    },
-    {
-      id: '7',
-      initials: 'OC',
-      name: 'Olivia Chen',
-      handle: '@olivia',
-      code: '#OC5678',
-      color: '#00C875',
-      amount: '$0.00',
-      status: 'settled',
-      isPositive: true,
-      rawAmount: 0,
-      note: 'No transactions yet',
-    },
-    {
-      id: '8',
-      initials: 'EW',
-      name: 'Emma Wilson',
-      handle: '@emma',
-      code: '#EW9012',
-      color: '#F5A623',
-      amount: '$0.00',
-      status: 'settled',
-      isPositive: true,
-      rawAmount: 0,
-      note: 'No transactions yet',
-    },
-  ];
-  
-  
-  // Check whether the entered friend code is valid
-  const normalizedCode =
-    '#' + addCode.trim().replace(/^#/, '').toUpperCase();
+    // Search the database for that exact code
+    const { data: friendUser, error: searchError } = await supabase
+      .from('users')
+      .select('*')
+      .eq('friend_code', formattedCode)
+      .single();
 
-  const validFriend = availableUsers.find(
-    (user) => user.code.toUpperCase() === normalizedCode
-  );
+    if (searchError || !friendUser) {
+      Alert.alert('Not Found', "We couldn't find anyone with that friend code.");
+      return;
+    }
 
-  const alreadyAdded = friends.some(
-    (friend) => friend.code.toUpperCase() === normalizedCode
-  );
+    if (friendUser.id === myUserId) {
+      Alert.alert('Oops!', "You can't add yourself as a friend.");
+      return;
+    }
 
-  // Only enable the button for a valid, new friend
-  const alreadyRequested = validFriend
-    ? sentRequests.includes(validFriend.id) ||
-      receivedRequests.includes(validFriend.id)
-    : false;
+    // Link you and the friend together in the database
+    const { error: insertError } = await supabase
+      .from('friendships')
+      .insert([{ user_id: myUserId, friend_id: friendUser.id }]);
 
-  const canAddFriend =
-    !!validFriend && !alreadyAdded && !alreadyRequested;
+    if (insertError) {
+      Alert.alert('Notice', 'You are already friends with this person!');
+    } else {
+      Alert.alert('Success!', `You added ${friendUser.name} to your friends list.`);
+      setAddCode('');
+      fetchFriendsList(myUserId); // Refresh the list so they appear immediately
+    }
+  };
 
-  
-const handleAddFriend = () => {
-  if (!validFriend || !canAddFriend) return;
-
-  setSentRequests((previous) => [
-    ...previous,
-    validFriend.id,
-  ]);
-
-  setAddCode('');
-
-  Alert.alert(
-    'Request Sent!',
-    `Friend request sent to ${validFriend.name}.`
-  );
-};
-
-
-const handleAcceptRequest = (userId: string) => {
-  const user = availableUsers.find(
-    (person) => person.id === userId
-  );
-
-  if (!user) return;
-
-  setFriends((previous) =>
-    previous.some((friend) => friend.id === userId)
-      ? previous
-      : [...previous, user]
-  );
-
-  setReceivedRequests((previous) =>
-    previous.filter((id) => id !== userId)
-  );
-
-  Alert.alert('Friend Added!', `You and ${user.name} are now friends.`);
-};
-
-const handleDeclineRequest = (userId: string) => {
-  setReceivedRequests((previous) =>
-    previous.filter((id) => id !== userId)
-  );
-};
-
-const handleCancelRequest = (userId: string) => {
-  setSentRequests((previous) =>
-    previous.filter((id) => id !== userId)
-  );
-};
-
-// Demo only: simulate the other person accepting your request
-const handleSimulateAcceptance = (userId: string) => {
-  const user = availableUsers.find(
-    (person) => person.id === userId
-  );
-
-  if (!user) return;
-
-  setFriends((previous) =>
-    previous.some((friend) => friend.id === userId)
-      ? previous
-      : [...previous, user]
-  );
-
-  setSentRequests((previous) =>
-    previous.filter((id) => id !== userId)
-  );
-
-  Alert.alert(
-    'Request Accepted!',
-    `${user.name} accepted your friend request.`
-  );
-};
-
-
-  // Filter friends based on what the user types
+  // Filter friends based on what the user types in the search bar
   const filteredFriends = friends.filter((friend) => {
     const search = searchQuery.trim().toLowerCase();
-
     return (
       friend.name.toLowerCase().includes(search) ||
-      friend.handle.toLowerCase().includes(search) ||
       friend.code.toLowerCase().includes(search)
     );
   });
@@ -239,7 +136,7 @@ const handleSimulateAcceptance = (userId: string) => {
         <Ionicons name="search" size={20} color="#b0b0b0" style={styles.searchIcon} />
         <TextInput
           style={styles.searchInput}
-          placeholder="Search friends..."
+          placeholder="Search your friends..."
           placeholderTextColor="#b0b0b0"
           value={searchQuery}
           onChangeText={setSearchQuery}
@@ -253,10 +150,7 @@ const handleSimulateAcceptance = (userId: string) => {
               <Text style={styles.codeLabel}>YOUR FRIEND CODE</Text>
               <Text style={styles.codeValue}>{friendCodeError || myFriendCode || 'Loading...'}</Text>
             </View>
-            <TouchableOpacity
-              style={styles.copyBtn}
-              onPress={handleCopyCode}
-            >
+            <TouchableOpacity style={styles.copyBtn} onPress={handleCopyCode}>
               <Ionicons name="copy-outline" size={20} color="white" />
             </TouchableOpacity>
           </View>
@@ -264,173 +158,32 @@ const handleSimulateAcceptance = (userId: string) => {
         </View>
 
         <View style={styles.addSection}>
-          <Text style={styles.sectionLabel}>ADD A FRIEND</Text>
+          <Text style={styles.sectionLabel}>ADD A NEW FRIEND</Text>
           <View style={styles.addRow}>
             <TextInput
               style={styles.addInput}
-              placeholder="Enter friend code e.g. #AR2934"
+              placeholder="Enter code e.g. #AR2934"
               placeholderTextColor="#b0b0b0"
               value={addCode}
               onChangeText={setAddCode}
+              autoCapitalize="characters"
             />
             <TouchableOpacity
-              style={[
-                styles.addBtn,
-                { backgroundColor: canAddFriend ? '#6b4eff' : '#cbbaf5' }
-              ]}
+              style={[styles.addBtn, { backgroundColor: addCode.length > 2 ? '#6b4eff' : '#cbbaf5' }]}
               onPress={handleAddFriend}
-              disabled={!canAddFriend}
+              disabled={addCode.length <= 2}
             >
-              <Text style={styles.addBtnText}>Send</Text>
+              <Text style={styles.addBtnText}>Add</Text>
             </TouchableOpacity>
           </View>
         </View>
-
-          
-        {/* FRIEND REQUESTS */}
-        <View style={styles.listSection}>
-          <Text style={styles.sectionLabel}>
-            FRIEND REQUESTS
-          </Text>
-
-          {/* Received Requests */}
-          <Text style={{ fontWeight: '600', marginBottom: 10 }}>
-            Received ({receivedRequests.length})
-          </Text>
-
-          {receivedRequests.map((userId) => {
-            const user = availableUsers.find(
-              (person) => person.id === userId
-            );
-
-            if (!user) return null;
-
-            return (
-              <View key={userId} style={styles.friendItem}>
-                <View
-                  style={[
-                    styles.avatar,
-                    { backgroundColor: user.color },
-                  ]}
-                >
-                  <Text style={styles.avatarText}>
-                    {user.initials}
-                  </Text>
-                </View>
-
-                <View style={styles.friendInfo}>
-                  <Text style={styles.friendName}>
-                    {user.name}
-                  </Text>
-                  <Text style={styles.friendHandle}>
-                    Wants to be friends
-                  </Text>
-                </View>
-
-                <TouchableOpacity
-                  onPress={() => handleAcceptRequest(userId)}
-                  style={{
-                    backgroundColor: '#6b4eff',
-                    padding: 9,
-                    borderRadius: 8,
-                    marginRight: 5,
-                  }}
-                >
-                  <Text style={{ color: 'white' }}>
-                    Accept
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  onPress={() => handleDeclineRequest(userId)}
-                  style={{ padding: 9 }}
-                >
-                  <Text style={{ color: '#999' }}>
-                    Decline
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            );
-          })}
-
-          {/* Sent Requests */}
-          <Text
-            style={{
-              fontWeight: '600',
-              marginTop: 20,
-              marginBottom: 10,
-            }}
-          >
-            Sent ({sentRequests.length})
-          </Text>
-
-          {sentRequests.map((userId) => {
-            const user = availableUsers.find(
-              (person) => person.id === userId
-            );
-
-            if (!user) return null;
-
-            return (
-              <View key={userId} style={styles.friendItem}>
-                <View
-                  style={[
-                    styles.avatar,
-                    { backgroundColor: user.color },
-                  ]}
-                >
-                  <Text style={styles.avatarText}>
-                    {user.initials}
-                  </Text>
-                </View>
-
-                <View style={styles.friendInfo}>
-                  <Text style={styles.friendName}>
-                    {user.name}
-                  </Text>
-                  <Text style={styles.friendHandle}>
-                    Pending
-                  </Text>
-                </View>
-
-                <TouchableOpacity
-                  onPress={() => handleSimulateAcceptance(userId)}
-                  style={{
-                    backgroundColor: '#6b4eff',
-                    padding: 9,
-                    borderRadius: 8,
-                    marginRight: 5,
-                  }}
-                >
-                  <Text style={{ color: 'white' }}>
-                    Demo Accept
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  onPress={() => handleCancelRequest(userId)}
-                >
-                  <Text style={{ color: '#999' }}>
-                    Cancel
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            );
-          })}
-        </View>
-
 
         <View style={styles.listSection}>
           <Text style={styles.sectionLabel}>YOUR FRIENDS</Text>
           <View style={styles.friendsList}>
             {filteredFriends.length === 0 && (
-              <Text style={{
-                textAlign: 'center',
-                color: '#999',
-                paddingVertical: 20,
-                fontSize: 14,
-              }}>
-                No friends found
+              <Text style={{ textAlign: 'center', color: '#999', paddingVertical: 20, fontSize: 14 }}>
+                No friends found. Try adding someone!
               </Text>
             )}
             {filteredFriends.map((friend) => (
@@ -440,16 +193,8 @@ const handleSimulateAcceptance = (userId: string) => {
                 </View>
                 <View style={styles.friendInfo}>
                   <Text style={styles.friendName}>{friend.name}</Text>
-                  <Text style={styles.friendHandle}>{friend.handle} · {friend.code}</Text>
+                  <Text style={styles.friendHandle}>{friend.code}</Text>
                 </View>
-
-                {/* Updated View Button */}
-                <TouchableOpacity 
-                  style={styles.viewBtn} 
-                  onPress={() => onNavigate('History', { friend: friend })}
-                >
-                  <Text style={styles.viewBtnText}>View</Text>
-                </TouchableOpacity>
               </View>
             ))}
           </View>
@@ -479,7 +224,7 @@ const styles = StyleSheet.create({
   sectionLabel: { fontSize: 12, color: '#999', fontWeight: 'bold', marginBottom: 12, letterSpacing: 0.5 },
   addRow: { flexDirection: 'row', gap: 10 },
   addInput: { flex: 1, backgroundColor: 'white', borderWidth: 1, borderColor: '#eee', borderRadius: 16, paddingHorizontal: 16, paddingVertical: 12, fontSize: 14 },
-  addBtn: { backgroundColor: '#cbbaf5', borderRadius: 16, paddingHorizontal: 24, justifyContent: 'center', alignItems: 'center' },
+  addBtn: { borderRadius: 16, paddingHorizontal: 24, justifyContent: 'center', alignItems: 'center' },
   addBtnText: { color: 'white', fontWeight: 'bold', fontSize: 15 },
   listSection: { flex: 1 },
   friendsList: { backgroundColor: 'white', borderRadius: 24, padding: 20, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.02, shadowRadius: 8, elevation: 1 },
@@ -489,7 +234,5 @@ const styles = StyleSheet.create({
   friendInfo: { flex: 1 },
   friendName: { fontSize: 15, fontWeight: '600', color: '#333', marginBottom: 2 },
   friendHandle: { fontSize: 12, color: '#999' },
-  viewBtn: { backgroundColor: '#f0efff', paddingHorizontal: 16, paddingVertical: 8, borderRadius: 16 },
-  viewBtnText: { color: '#6b4eff', fontWeight: '600', fontSize: 14 },
   bottomSpacer: { height: 100, backgroundColor: '#f8f9fc' },
 });

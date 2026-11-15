@@ -1,6 +1,6 @@
-import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { StyleSheet } from 'react-native';
+import { supabase } from '../services/supabase';
 
 export default function SendScreen({ initialWhoOwes = 'they', onAddTransaction }: any) {
   const [step, setStep] = useState(1);
@@ -9,17 +9,38 @@ export default function SendScreen({ initialWhoOwes = 'they', onAddTransaction }
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
 
+  const [friends, setFriends] = useState<any[]>([]);
+  const [myUserId, setMyUserId] = useState<string | null>(null);
+
   useEffect(() => {
     setWhoOwes(initialWhoOwes);
-  }, [initialWhoOwes]);
 
-  const friends = [
-    { id: '1', initials: 'AR', name: 'Alex', handle: '@alexr', color: '#9B51E0', code: '#AR2934' },
-    { id: '2', initials: 'JL', name: 'Jordan', handle: '@jlee', color: '#00C875', code: '#JL7823' },
-    { id: '3', initials: 'SC', name: 'Sam', handle: '@samc', color: '#F5A623', code: '#SC1205' },
-    { id: '4', initials: 'MW', name: 'Morgan', handle: '@mwu', color: '#FF4D4D', code: '#MW8834' },
-    { id: '5', initials: 'CP', name: 'Casey', handle: '@caseyp', color: '#00A8FF', code: '#CP3304' },
-  ];
+    // Fetch real users from Supabase to show in the friends list
+    const fetchUsers = async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      setMyUserId(session.user.id);
+
+      const { data, error } = await supabase
+        .from('users')
+        .select('*')
+        .neq('id', session.user.id); // Get everyone EXCEPT myself
+
+      if (data) {
+        const formattedFriends = data.map((u: any) => ({
+          id: u.id,
+          initials: u.name ? u.name.substring(0, 2).toUpperCase() : '??',
+          name: u.name,
+          handle: u.friend_code || '@user',
+          color: '#6b4eff', 
+          code: u.friend_code
+        }));
+        setFriends(formattedFriends);
+      }
+    };
+
+    fetchUsers();
+  }, [initialWhoOwes]);
 
   const handleNumpadPress = (val: string) => {
     if (val === 'back') {
@@ -42,9 +63,34 @@ export default function SendScreen({ initialWhoOwes = 'they', onAddTransaction }
   const displayAmount = amount ? amount : '0';
 
   // Format the new transaction and send it to the Brain
-  const handleConfirmSend = () => {
-    if (!selectedFriendObj) return;
+  const handleConfirmSend = async () => {
+    if (!selectedFriendObj || !myUserId) return;
     const isThey = whoOwes === 'they';
+
+    // Figure out who is the payer and who is the payee
+    const payerId = isThey ? selectedFriendObj.id : myUserId;
+    const payeeId = isThey ? myUserId : selectedFriendObj.id;
+    const rawAmount = parseFloat(amount);
+
+    // 1. Send it to the cloud database
+    const { error } = await supabase
+      .from('transactions')
+      .insert([
+        {
+          payer_id: payerId,
+          payee_id: payeeId,
+          amount: rawAmount,
+          description: note || 'Shared Expense',
+          status: 'pending'
+        }
+      ]);
+
+    if (error) {
+      alert("Error saving transaction: " + error.message);
+      return;
+    }
+
+    // 2. Keep the local app Brain happy for now
     const newTx = {
       id: Date.now().toString(),
       friendId: selectedFriendObj.id,
@@ -57,134 +103,12 @@ export default function SendScreen({ initialWhoOwes = 'they', onAddTransaction }
       amount: `${isThey ? '+' : '-'}$${amount}`,
       status: isThey ? 'owes you' : 'you owe',
       isPositive: isThey,
-      rawAmount: parseFloat(amount)
+      rawAmount: rawAmount
     };
     
-    // Save to brain
     if (onAddTransaction) onAddTransaction(newTx);
     setStep(3);
   };
-
-  if (step === 1) {
-    return (
-      <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
-        <View style={styles.header}>
-          <Text style={styles.title}>New Transaction</Text>
-          <Text style={styles.subtitle}>Log a debt between you and a friend</Text>
-        </View>
-
-        <View style={styles.section}>
-          <Text style={styles.sectionLabel}>WITH</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.friendsList}>
-            {friends.map((friend) => {
-              const isSelected = selectedFriend === friend.id;
-              return (
-                <TouchableOpacity key={friend.id} style={styles.friendItem} onPress={() => setSelectedFriend(friend.id)} activeOpacity={0.7}>
-                  <View style={[styles.avatar, { backgroundColor: friend.color }, isSelected && { borderWidth: 3, borderColor: '#6b4eff' }]}>
-                    <Text style={styles.avatarText}>{friend.initials}</Text>
-                  </View>
-                  <Text style={[styles.friendName, isSelected && { color: '#6b4eff', fontWeight: 'bold' }]}>{friend.name}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-        </View>
-
-        <View style={styles.section}>
-          <Text style={styles.sectionLabel}>WHO OWES?</Text>
-          <View style={styles.toggleContainer}>
-            <TouchableOpacity style={[styles.toggleBtn, whoOwes === 'they' && { backgroundColor: '#00C875', borderColor: '#00C875' }]} onPress={() => setWhoOwes('they')} activeOpacity={0.8}>
-              <Text style={[styles.toggleText, whoOwes === 'they' && { color: 'white' }]}>They owe me</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={[styles.toggleBtn, whoOwes === 'i' && { backgroundColor: '#FF4D4D', borderColor: '#FF4D4D' }]} onPress={() => setWhoOwes('i')} activeOpacity={0.8}>
-              <Text style={[styles.toggleText, whoOwes === 'i' && { color: 'white' }]}>I owe them</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        <View style={styles.amountContainer}>
-          <Text style={[styles.amountText, { color: amount ? amountColor : '#e0e0e0' }]}>{amount ? amountPrefix : ''}${displayAmount}</Text>
-          <Text style={styles.helperText}>{helperText}</Text>
-        </View>
-
-        <View style={styles.inputContainer}>
-          <TextInput style={styles.textInput} placeholder="What's this for? e.g. For bubble tea 🧋" placeholderTextColor="#b0b0b0" value={note} onChangeText={setNote} />
-        </View>
-
-        <View style={styles.numpad}>
-          {['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'back'].map((key) => (
-            <TouchableOpacity key={key} style={styles.numKey} onPress={() => handleNumpadPress(key)}>
-              {key === 'back' ? <Ionicons name="backspace-outline" size={24} color="#333" /> : <Text style={styles.numText}>{key}</Text>}
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        <TouchableOpacity style={[styles.submitBtn, isReady && styles.submitBtnReady]} disabled={!isReady} onPress={() => setStep(2)}>
-          <Text style={styles.submitBtnText}>{isReady ? `Continue · ${helperText} $${amount}` : 'Select a friend and amount'}</Text>
-        </TouchableOpacity>
-        
-        <View style={styles.bottomSpacer} />
-      </ScrollView>
-    );
-  }
-
-  if (step === 2 && selectedFriendObj) {
-    return (
-      <View style={styles.container}>
-        <View style={styles.header}>
-          <TouchableOpacity style={styles.backBtn} onPress={() => setStep(1)}>
-            <Ionicons name="chevron-back" size={20} color="#6b4eff" />
-            <Text style={styles.backText}>Back</Text>
-          </TouchableOpacity>
-          <Text style={styles.title}>Confirm Request</Text>
-        </View>
-
-        <View style={styles.confirmContent}>
-          <View style={styles.confirmFriendCard}>
-            <View style={[styles.avatarLarge, { backgroundColor: selectedFriendObj.color }]}>
-              <Text style={styles.avatarTextLarge}>{selectedFriendObj.initials}</Text>
-            </View>
-            <View>
-              <Text style={styles.confirmToText}>To</Text>
-              <Text style={styles.confirmName}>{selectedFriendObj.name} Wu</Text>
-              <Text style={styles.confirmHandle}>{selectedFriendObj.handle}</Text>
-            </View>
-          </View>
-
-          <View style={styles.detailsBlock}>
-            <View style={styles.detailRow}><Text style={styles.detailLabel}>Amount</Text><Text style={styles.detailValue}>${amount}</Text></View>
-            <View style={styles.detailRow}><Text style={styles.detailLabel}>Who owes</Text><Text style={styles.detailValue}>{helperText}</Text></View>
-            <View style={styles.detailRow}><Text style={styles.detailLabel}>Message</Text><Text style={styles.detailValue}>"{note || 'No message'}"</Text></View>
-            <View style={[styles.detailRow, { borderBottomWidth: 0 }]}><Text style={styles.detailLabel}>Status after send</Text><Text style={styles.detailValue}>Pending their confirmation</Text></View>
-          </View>
-
-          <TouchableOpacity style={styles.sendBtn} onPress={handleConfirmSend}>
-            <Text style={styles.sendBtnText}>Send Request</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    );
-  }
-
-  if (step === 3 && selectedFriendObj) {
-    return (
-      <View style={styles.successContainer}>
-        <View style={styles.successContent}>
-          <View style={styles.successIconBg}><Ionicons name="checkmark" size={40} color="#00C875" /></View>
-          <Text style={styles.successTitle}>Request Sent!</Text>
-          <Text style={styles.successSubtitle}>{selectedFriendObj.name} will be asked to confirm they owe you ${amount}</Text>
-          {note ? <Text style={styles.successNote}>"{note}"</Text> : null}
-          <View style={styles.pendingBadge}>
-            <Ionicons name="time-outline" size={16} color="#F5A623" style={{ marginRight: 6 }} />
-            <Text style={styles.pendingBadgeText}>Waiting for {selectedFriendObj.name}'s confirmation</Text>
-          </View>
-          <TouchableOpacity style={styles.newTransactionBtn} onPress={() => { setStep(1); setSelectedFriend(null); setAmount(''); setNote(''); }}>
-            <Text style={styles.newTransactionText}>New Transaction</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    );
-  }
 
   return null;
 }

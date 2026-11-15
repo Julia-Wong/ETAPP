@@ -104,21 +104,9 @@ export default function HomeScreen({ onNavigate, user, hasPending, setHasPending
             <TouchableOpacity onPress={() => onNavigate('Friends')}><Text style={styles.seeAllText}>See all</Text></TouchableOpacity>
           </View>
           <View style={styles.friendList}>
-            <TouchableOpacity style={styles.friendItem} onPress={() => onNavigate('History')}>
-              <View style={[styles.avatar, { backgroundColor: '#9B51E0' }]}><Text style={styles.avatarText}>AR</Text></View>
-              <Text style={styles.friendName}>Alex Rivera</Text>
-              <Text style={styles.amountPositive}>+$25.50</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.friendItem} onPress={() => onNavigate('History')}>
-              <View style={[styles.avatar, { backgroundColor: '#00C875' }]}><Text style={styles.avatarText}>JL</Text></View>
-              <Text style={styles.friendName}>Jordan Lee</Text>
-              <Text style={styles.amountNegative}>-$45.50</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.friendItem} onPress={() => onNavigate('History')}>
-              <View style={[styles.avatar, { backgroundColor: '#F5A623' }]}><Text style={styles.avatarText}>SC</Text></View>
-              <Text style={styles.friendName}>Sam Chen</Text>
-              <Text style={styles.amountPositive}>+$120.00</Text>
-            </TouchableOpacity>
+            <View style={{ padding: 20, alignItems: 'center' }}>
+              <Text style={{ color: '#999', fontSize: 15 }}>No friends yet. Add some to get started!</Text>
+            </View>
           </View>
 
           <Text style={[styles.sectionTitle, { marginTop: 30 }]}>Recent Activity</Text>
