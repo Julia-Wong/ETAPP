@@ -1,12 +1,21 @@
 import { Ionicons } from '@expo/vector-icons';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
-export default function NotificationsScreen({ onBack, notifications, setNotifications }: any) {
-  
-  const unreadCount = notifications.filter((n: any) => n.unread).length;
+export default function NotificationsScreen({
+  onBack,
+  notifications = [],
+  setNotifications,
+}: any) {
+  const markAllAsRead = () => {
+    const updated = notifications.map((n: any) => ({ ...n, unread: false }));
+    setNotifications(updated);
+  };
 
-  const markAllRead = () => {
-    setNotifications(notifications.map((n: any) => ({ ...n, unread: false })));
+  const markSingleRead = (id: string) => {
+    const updated = notifications.map((n: any) =>
+      n.id === id ? { ...n, unread: false } : n
+    );
+    setNotifications(updated);
   };
 
   return (
@@ -14,33 +23,45 @@ export default function NotificationsScreen({ onBack, notifications, setNotifica
       <View style={styles.header}>
         <TouchableOpacity style={styles.backBtn} onPress={onBack}>
           <Ionicons name="chevron-back" size={20} color="#6b4eff" />
-          <Text style={styles.backText}>Back</Text>
+          <Text style={styles.backText}>Home</Text>
         </TouchableOpacity>
-        
-        <View style={styles.headerTitleRow}>
-          <View>
-            <Text style={styles.title}>Notifications</Text>
-            <Text style={styles.subtitle}>{unreadCount} unread</Text>
-          </View>
-          <TouchableOpacity onPress={markAllRead}>
-            <Text style={styles.markReadText}>Mark all read</Text>
-          </TouchableOpacity>
+        <View style={styles.headerRow}>
+          <Text style={styles.title}>Notifications</Text>
+          {notifications.some((n: any) => n.unread) && (
+            <TouchableOpacity onPress={markAllAsRead}>
+              <Text style={styles.markReadText}>Mark all read</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </View>
 
       <View style={styles.list}>
-        {notifications.map((notif: any) => (
-          <View key={notif.id} style={[styles.card, notif.unread && styles.cardUnread]}>
-            <View style={styles.iconContainer}>
-              <Ionicons name={notif.icon} size={24} color={notif.iconColor} />
-              {notif.unread && <View style={styles.unreadDot} />}
-            </View>
-            <View style={styles.textContainer}>
-              <Text style={styles.notifText}>{notif.text}</Text>
-              <Text style={styles.notifTime}>{notif.time}</Text>
-            </View>
+        {notifications.length === 0 ? (
+          <View style={styles.emptyBox}>
+            <Ionicons name="notifications-off-outline" size={36} color="#ccc" />
+            <Text style={styles.emptyText}>No notifications yet</Text>
           </View>
-        ))}
+        ) : (
+          notifications.map((item: any) => (
+            <TouchableOpacity
+              key={item.id}
+              style={[styles.card, item.unread && styles.unreadCard]}
+              onPress={() => markSingleRead(item.id)}
+              activeOpacity={0.8}
+            >
+              <View style={styles.iconWrap}>
+                <Ionicons name={item.icon as any} size={24} color={item.iconColor || '#6b4eff'} />
+              </View>
+              <View style={styles.textWrap}>
+                <Text style={[styles.itemText, item.unread && styles.unreadText]}>
+                  {item.text}
+                </Text>
+                <Text style={styles.timeText}>{item.time}</Text>
+              </View>
+              {item.unread && <View style={styles.unreadDot} />}
+            </TouchableOpacity>
+          ))
+        )}
       </View>
     </ScrollView>
   );
@@ -48,19 +69,42 @@ export default function NotificationsScreen({ onBack, notifications, setNotifica
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f8f9fc' },
-  header: { paddingHorizontal: 20, paddingTop: 80, paddingBottom: 20, zIndex: 10 }, // Increased paddingTop to 80 for the notch
-  backBtn: { flexDirection: 'row', alignItems: 'center', marginBottom: 20, zIndex: 10 },
+  header: { backgroundColor: 'white', paddingHorizontal: 20, paddingTop: 60, paddingBottom: 20 },
+  backBtn: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
   backText: { color: '#6b4eff', fontSize: 16, fontWeight: '500' },
-  headerTitleRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' },
+  headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   title: { fontSize: 24, fontWeight: 'bold', color: '#1a1a1a' },
-  subtitle: { fontSize: 14, color: '#999', marginTop: 4 },
   markReadText: { color: '#6b4eff', fontSize: 14, fontWeight: '600' },
-  list: { paddingHorizontal: 20 },
-  card: { flexDirection: 'row', backgroundColor: 'white', padding: 16, borderRadius: 24, marginBottom: 12, alignItems: 'center' },
-  cardUnread: { backgroundColor: '#f0f4ff' },
-  iconContainer: { marginRight: 15, position: 'relative' },
-  unreadDot: { position: 'absolute', top: -2, right: -2, width: 8, height: 8, borderRadius: 4, backgroundColor: '#6b4eff', borderWidth: 1, borderColor: '#f0f4ff' },
-  textContainer: { flex: 1 },
-  notifText: { fontSize: 15, fontWeight: '500', color: '#333', marginBottom: 4 },
-  notifTime: { fontSize: 13, color: '#999' }
+  list: { padding: 20 },
+  emptyBox: {
+    backgroundColor: 'white',
+    borderRadius: 20,
+    padding: 40,
+    alignItems: 'center',
+    gap: 12,
+  },
+  emptyText: { color: '#999', fontSize: 15 },
+  card: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'white',
+    padding: 16,
+    borderRadius: 20,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#f0f0f0',
+  },
+  unreadCard: { backgroundColor: '#F5F3FF', borderColor: '#E0D9FF' },
+  iconWrap: { marginRight: 14 },
+  textWrap: { flex: 1 },
+  itemText: { fontSize: 14, color: '#333', lineHeight: 20, marginBottom: 4 },
+  unreadText: { fontWeight: '600' },
+  timeText: { fontSize: 12, color: '#999' },
+  unreadDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#6b4eff',
+    marginLeft: 10,
+  },
 });
