@@ -10,6 +10,7 @@ const generateFriendCode = () => {
 
 export default function AuthScreen({
   onLogin,
+  onSignupFlowChange,
   startOnCompleteProfile = false,
 }: any) {
   const [view, setView] = useState<'landing' | 'login' | 'signup' | 'welcome' | 'completeProfile'>(
@@ -22,6 +23,7 @@ export default function AuthScreen({
   const [fullName, setFullName] = useState('');
   const [friendCode, setFriendCode] = useState('');
   const [userId, setUserId] = useState('');
+  const [requiresEmailVerification, setRequiresEmailVerification] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const displayFirstName = fullName.trim() ? fullName.trim().split(' ')[0] : '';
@@ -36,18 +38,25 @@ export default function AuthScreen({
     }
   };
 
-  const handleFinishLogin = () => {
+  const handleFinishLogin = async () => {
+    if (onSignupFlowChange) onSignupFlowChange(false);
+
+    if (requiresEmailVerification) {
+      setView('login');
+      return;
+    }
+
     onLogin({
       id: userId,
       name: fullName.trim(),
-      email: email.trim(),
+      email: email.trim().toLowerCase(),
       friend_code: friendCode,
     });
   };
 
   const handleSignUp = async () => {
     const trimmedName = fullName.trim();
-    const trimmedEmail = email.trim();
+    const trimmedEmail = email.trim().toLowerCase();
 
     if (!trimmedName) {
       Alert.alert('Missing Name', 'Please enter your full name.');
@@ -57,39 +66,85 @@ export default function AuthScreen({
       Alert.alert('Missing Fields', 'Please enter your email and password.');
       return;
     }
+    if (password.length < 6) {
+      Alert.alert('Weak Password', 'Password must be at least 6 characters.');
+      return;
+    }
 
     setIsSubmitting(true);
+    if (onSignupFlowChange) onSignupFlowChange(true);
+
     try {
+      const randomCode = generateFriendCode();
+
+      // 1. Create the Auth user AND store name + friend_code in auth.users metadata
       const { data: authData, error: authError } = await supabase.auth.signUp({
         email: trimmedEmail,
         password,
+        options: {
+          data: {
+            name: trimmedName,
+            friend_code: randomCode,
+          },
+        },
       });
 
       if (authError) {
+        if (onSignupFlowChange) onSignupFlowChange(false);
         Alert.alert('Sign Up Failed', authError.message);
         return;
       }
 
-      if (authData.user) {
-        const randomCode = generateFriendCode();
-        setFriendCode(randomCode);
-        setUserId(authData.user.id);
+      if (!authData.user) {
+        if (onSignupFlowChange) onSignupFlowChange(false);
+        Alert.alert('Sign Up Failed', 'No user was returned from Supabase.');
+        return;
+      }
 
-        const { error: dbError } = await supabase.from('users').upsert(
-          [
-            {
-              id: authData.user.id,
-              name: trimmedName,
-              email: trimmedEmail,
-              friend_code: randomCode,
-            },
-          ],
-          { onConflict: 'id' }
-        );
+      setFriendCode(randomCode);
+      setUserId(authData.user.id);
 
-        if (dbError) {
-          console.log('Error saving profile:', dbError.message);
+      // 2. Also insert/upsert directly into public.users
+      const { error: dbError } = await supabase.from('users').upsert(
+        [
+          {
+            id: authData.user.id,
+            name: trimmedName,
+            email: trimmedEmail,
+            friend_code: randomCode,
+          },
+        ],
+        { onConflict: 'id' }
+      );
+
+      if (dbError) {
+        console.log('Direct public.users upsert warning:', dbError.message);
+        // Check if row was created by our database trigger
+        const { data: triggerRow } = await supabase
+          .from('users')
+          .select('id, friend_code')
+          .eq('id', authData.user.id)
+          .maybeSingle();
+
+        if (!triggerRow) {
+          Alert.alert(
+            'Database Permission Notice',
+            `Your login was created, but public.users rejected the profile row (${dbError.message}). Make sure you ran the SQL RLS & Trigger script in your Supabase SQL Editor.`
+          );
+        } else if (triggerRow.friend_code) {
+          setFriendCode(triggerRow.friend_code);
         }
+      }
+
+      // 3. Detect if Supabase "Confirm email" setting is still turned ON
+      if (!authData.session) {
+        setRequiresEmailVerification(true);
+        Alert.alert(
+          'Email Confirmation Active',
+          'Your account was created! Note: "Confirm email" is currently enabled in your Supabase Auth settings, so you must either confirm your email link or turn off "Confirm email" in Supabase -> Authentication -> Providers -> Email before logging in.'
+        );
+      } else {
+        setRequiresEmailVerification(false);
       }
 
       setView('welcome');
@@ -99,7 +154,7 @@ export default function AuthScreen({
   };
 
   const handleLogin = async () => {
-    const trimmedEmail = email.trim();
+    const trimmedEmail = email.trim().toLowerCase();
     if (!trimmedEmail || !password) {
       Alert.alert('Missing Fields', 'Please enter your email and password.');
       return;
@@ -113,7 +168,14 @@ export default function AuthScreen({
       });
 
       if (error) {
-        Alert.alert('Sign In Failed', error.message);
+        if (error.message.toLowerCase().includes('email not confirmed')) {
+          Alert.alert(
+            'Email Not Confirmed',
+            'Supabase blocked login because "Confirm email" is turned on in your Supabase dashboard. Go to Supabase -> Authentication -> Providers -> Email and toggle OFF "Confirm email".'
+          );
+        } else {
+          Alert.alert('Sign In Failed', error.message);
+        }
         return;
       }
 
@@ -122,6 +184,7 @@ export default function AuthScreen({
         return;
       }
 
+      // Check for existing row in public.users
       const { data: profile, error: profileError } = await supabase
         .from('users')
         .select('id, name, email, friend_code')
@@ -129,28 +192,55 @@ export default function AuthScreen({
         .maybeSingle();
 
       if (profileError) {
-        Alert.alert('Error', 'Could not check your profile: ' + profileError.message);
+        console.log('Profile fetch warning:', profileError.message);
+      }
+
+      if (profile) {
+        let code = profile.friend_code;
+        if (!code) {
+          code = data.user.user_metadata?.friend_code || generateFriendCode();
+          await supabase.from('users').update({ friend_code: code }).eq('id', data.user.id);
+        }
+
+        onLogin({
+          id: profile.id,
+          name: profile.name,
+          email: profile.email || trimmedEmail,
+          friend_code: code,
+        });
         return;
       }
 
-      if (!profile) {
-        setUserId(data.user.id);
-        setView('completeProfile');
+      // Auto-heal missing public.users row using auth.users metadata if available
+      const metaName = data.user.user_metadata?.name?.trim();
+      const metaCode = data.user.user_metadata?.friend_code || generateFriendCode();
+
+      if (metaName) {
+        const recoveredProfile = {
+          id: data.user.id,
+          name: metaName,
+          email: data.user.email || trimmedEmail,
+          friend_code: metaCode,
+        };
+
+        const { error: healError } = await supabase
+          .from('users')
+          .upsert([recoveredProfile], { onConflict: 'id' });
+
+        if (healError) {
+          Alert.alert(
+            'Database Sync Error',
+            'Could not save your profile to public.users: ' + healError.message
+          );
+        }
+
+        onLogin(recoveredProfile);
         return;
       }
 
-      let code = profile.friend_code;
-      if (!code) {
-        code = generateFriendCode();
-        await supabase.from('users').update({ friend_code: code }).eq('id', data.user.id);
-      }
-
-      onLogin({
-        id: profile.id,
-        name: profile.name,
-        email: profile.email,
-        friend_code: code,
-      });
+      // If neither public.users nor user_metadata has a name, prompt user to enter it
+      setUserId(data.user.id);
+      setView('completeProfile');
     } finally {
       setIsSubmitting(false);
     }
@@ -171,10 +261,11 @@ export default function AuthScreen({
 
       if (userError || !user || !user.email) {
         Alert.alert('Session Expired', 'Please sign in again.');
+        setView('login');
         return;
       }
 
-      const randomCode = generateFriendCode();
+      const randomCode = user.user_metadata?.friend_code || generateFriendCode();
 
       const { error: saveError } = await supabase
         .from('users')
@@ -189,13 +280,14 @@ export default function AuthScreen({
         );
 
       if (saveError) {
-        Alert.alert('Error', 'Could not save profile: ' + saveError.message);
+        Alert.alert('Error', 'Could not save profile to database: ' + saveError.message);
         return;
       }
 
       setUserId(user.id);
       setEmail(user.email);
       setFriendCode(randomCode);
+      setRequiresEmailVerification(false);
       setView('welcome');
     } finally {
       setIsSubmitting(false);
@@ -394,7 +486,7 @@ export default function AuthScreen({
             Welcome{displayFirstName ? `, ${displayFirstName}` : ''}!
           </Text>
           <Text style={styles.welcomeSubtitle}>
-            Your unique friend code has been generated. Share it so friends can find you.
+            Your unique friend code has been saved to the database. Share it so friends can add you.
           </Text>
           <View style={styles.welcomeCodeCard}>
             <Text style={styles.welcomeCodeLabel}>YOUR FRIEND CODE</Text>
@@ -412,7 +504,9 @@ export default function AuthScreen({
         </View>
         <View style={styles.bottomFixed}>
           <TouchableOpacity style={styles.primaryBtnPurple} onPress={handleFinishLogin}>
-            <Text style={styles.primaryBtnPurpleText}>Start Splitting 🎉</Text>
+            <Text style={styles.primaryBtnPurpleText}>
+              {requiresEmailVerification ? 'Go to Sign In' : 'Start Splitting 🎉'}
+            </Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>

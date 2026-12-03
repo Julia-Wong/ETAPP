@@ -61,14 +61,35 @@ export default function FriendsScreen({
 
     setIsAdding(true);
     try {
+      // 1. Ensure current user exists in public.users so foreign key on friendships never fails
+      if (user?.id && user?.name) {
+        await supabase.from('users').upsert(
+          [
+            {
+              id: user.id,
+              name: user.name,
+              email: user.email || '',
+              friend_code: user.friend_code || myFriendCode,
+            },
+          ],
+          { onConflict: 'id' }
+        );
+      }
+
+      // 2. Look up the friend by friend_code
       const { data: friendUser, error: searchError } = await supabase
         .from('users')
         .select('id, name, email, friend_code')
         .ilike('friend_code', formattedCode)
         .maybeSingle();
 
-      if (searchError || !friendUser) {
-        Alert.alert('Not Found', `No user found with code ${formattedCode}.`);
+      if (searchError) {
+        Alert.alert('Database Error', searchError.message);
+        return;
+      }
+
+      if (!friendUser) {
+        Alert.alert('Not Found', `No user found with friend code ${formattedCode}.`);
         return;
       }
 
@@ -77,20 +98,28 @@ export default function FriendsScreen({
         return;
       }
 
-      const alreadyFriends = friends.some(
-        (f: any) => f.id === friendUser.id || f.friendId === friendUser.id
-      );
-      if (alreadyFriends) {
-        Alert.alert('Notice', `${friendUser.name} is already in your friends list!`);
+      // 3. Check if friendship already exists in either direction
+      const { data: existingRows } = await supabase
+        .from('friendships')
+        .select('id')
+        .or(
+          `and(user_id.eq.${myUserId},friend_id.eq.${friendUser.id}),and(user_id.eq.${friendUser.id},friend_id.eq.${myUserId})`
+        );
+
+      if (existingRows && existingRows.length > 0) {
+        Alert.alert('Already Friends', `${friendUser.name} is already in your friends list!`);
+        setAddCode('');
+        if (onFriendsUpdated) await onFriendsUpdated();
         return;
       }
 
+      // 4. Insert the friendship link
       const { error: insertError } = await supabase
         .from('friendships')
         .insert([{ user_id: myUserId, friend_id: friendUser.id }]);
 
       if (insertError) {
-        Alert.alert('Notice', 'You are already connected with this friend!');
+        Alert.alert('Could Not Add Friend', insertError.message);
       } else {
         Alert.alert('Friend Added!', `You and ${friendUser.name} are now connected.`);
         setAddCode('');

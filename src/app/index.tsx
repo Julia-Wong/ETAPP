@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Platform, SafeAreaView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import AuthScreen from '../screens/AuthScreen';
 import FriendsScreen from '../screens/FriendsScreen';
@@ -28,7 +28,7 @@ const getInitials = (name: string) => {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 };
 
-const generateFriendCode = () => {
+export const generateFriendCode = () => {
   return '#' + Math.floor(Math.random() * 16777215).toString(16).toUpperCase().padStart(6, '0');
 };
 
@@ -40,8 +40,11 @@ export default function App() {
     email: '',
     friend_code: '',
   });
-  const [authLoading, setAuthLoading] = useState(true);
+  const [initialLoading, setInitialLoading] = useState(true);
   const [needsProfile, setNeedsProfile] = useState(false);
+
+  // Prevents onAuthStateChange from interrupting the multi-step signup/welcome flow in AuthScreen
+  const isInSignupFlowRef = useRef(false);
 
   const [friends, setFriends] = useState<any[]>([]);
   const [transactions, setTransactions] = useState<any[]>([]);
@@ -54,14 +57,73 @@ export default function App() {
   const [sendParams, setSendParams] = useState<'they' | 'i'>('they');
   const [historyFriend, setHistoryFriend] = useState<any>(null);
 
+  const ensureAndFetchUserProfile = useCallback(async (authUser: any) => {
+    if (!authUser?.id) return null;
+
+    const { data: existingProfile, error: selectError } = await supabase
+      .from('users')
+      .select('id, name, email, friend_code')
+      .eq('id', authUser.id)
+      .maybeSingle();
+
+    if (selectError) {
+      console.log('Error querying user profile:', selectError.message);
+    }
+
+    if (existingProfile) {
+      let code = existingProfile.friend_code;
+      if (!code) {
+        code = authUser.user_metadata?.friend_code || generateFriendCode();
+        await supabase.from('users').update({ friend_code: code }).eq('id', authUser.id);
+      }
+      return {
+        id: existingProfile.id,
+        name: existingProfile.name,
+        email: existingProfile.email || authUser.email || '',
+        friend_code: code,
+      };
+    }
+
+    // Auto-heal: If user exists in auth.users and has metadata (or email), create the public.users row
+    const metaName = authUser.user_metadata?.name?.trim();
+    const fallbackName = metaName || (authUser.email ? authUser.email.split('@')[0] : '');
+
+    if (!fallbackName) {
+      return null;
+    }
+
+    const code = authUser.user_metadata?.friend_code || generateFriendCode();
+    const newProfile = {
+      id: authUser.id,
+      name: fallbackName,
+      email: authUser.email || '',
+      friend_code: code,
+    };
+
+    const { error: upsertError } = await supabase
+      .from('users')
+      .upsert([newProfile], { onConflict: 'id' });
+
+    if (upsertError) {
+      console.log('Auto-heal profile upsert error:', upsertError.message);
+      return newProfile;
+    }
+
+    return newProfile;
+  }, []);
+
   const loadAppData = useCallback(async (userId: string) => {
     if (!userId) return;
 
     // 1. Fetch friendships in both directions
-    const { data: friendshipRows } = await supabase
+    const { data: friendshipRows, error: friendsErr } = await supabase
       .from('friendships')
       .select('user_id, friend_id')
       .or(`user_id.eq.${userId},friend_id.eq.${userId}`);
+
+    if (friendsErr) {
+      console.log('Error loading friendships:', friendsErr.message);
+    }
 
     const friendIdSet = new Set<string>();
     if (friendshipRows) {
@@ -72,11 +134,15 @@ export default function App() {
     }
 
     // 2. Fetch all transactions involving the current user
-    const { data: txRows } = await supabase
+    const { data: txRows, error: txErr } = await supabase
       .from('transactions')
       .select('*')
       .or(`payer_id.eq.${userId},payee_id.eq.${userId}`)
       .order('created_at', { ascending: false });
+
+    if (txErr) {
+      console.log('Error loading transactions:', txErr.message);
+    }
 
     const validTxRows = (txRows || []).filter((tx: any) => tx.status !== 'declined');
 
@@ -90,10 +156,14 @@ export default function App() {
     const userMap: Record<string, any> = {};
 
     if (allOtherIds.length > 0) {
-      const { data: userProfiles } = await supabase
+      const { data: userProfiles, error: profilesErr } = await supabase
         .from('users')
         .select('id, name, email, friend_code')
         .in('id', allOtherIds);
+
+      if (profilesErr) {
+        console.log('Error loading friend profiles:', profilesErr.message);
+      }
 
       if (userProfiles) {
         userProfiles.forEach((u: any) => {
@@ -126,7 +196,10 @@ export default function App() {
 
       const rawAmount = Number(tx.amount) || 0;
       const dbStatus = tx.status || 'confirmed';
-      const isSettlement = dbStatus === 'completed' || dbStatus === 'settled' || tx.description === 'Settled Up 🎉';
+      const isSettlement =
+        dbStatus === 'completed' ||
+        dbStatus === 'settled' ||
+        tx.description === 'Settled Up 🎉';
 
       return {
         id: tx.id,
@@ -141,7 +214,13 @@ export default function App() {
         code: friendProfile.code,
         note: tx.description || 'Shared Expense',
         amount: `${isPayee ? '+' : '-'}$${rawAmount.toFixed(2)}`,
-        status: isSettlement ? 'settled' : dbStatus === 'pending' ? 'pending' : isPayee ? 'owes you' : 'you owe',
+        status: isSettlement
+          ? 'settled'
+          : dbStatus === 'pending'
+          ? 'pending'
+          : isPayee
+          ? 'owes you'
+          : 'you owe',
         dbStatus,
         isSettlement,
         isPositive: isPayee,
@@ -178,25 +257,19 @@ export default function App() {
       }
 
       if (tx.dbStatus === 'pending') {
-        return; // Pending requests do not affect confirmed net balance until accepted
+        return;
       }
 
       if (tx.isSettlement) {
-        // A completed settlement payment reduces the outstanding debt
         if (tx.payeeId === userId) {
-          // Friend paid me to settle up -> reduces what they owe me
           balancesByFriend[fid] = (balancesByFriend[fid] || 0) - tx.rawAmount;
         } else {
-          // I paid friend to settle up -> reduces what I owe them
           balancesByFriend[fid] = (balancesByFriend[fid] || 0) + tx.rawAmount;
         }
       } else {
-        // Normal confirmed expense
         if (tx.payeeId === userId) {
-          // Friend owes me
           balancesByFriend[fid] = (balancesByFriend[fid] || 0) + tx.rawAmount;
         } else {
-          // I owe friend
           balancesByFriend[fid] = (balancesByFriend[fid] || 0) - tx.rawAmount;
         }
       }
@@ -287,63 +360,63 @@ export default function App() {
   useEffect(() => {
     let active = true;
 
-    const checkSession = async () => {
-      setAuthLoading(true);
-
-      const { data: { user: authUser }, error: authError } = await supabase.auth.getUser();
-
-      if (!active) return;
-
-      if (authError || !authUser) {
-        setIsAuthenticated(false);
-        setNeedsProfile(false);
-        setAuthLoading(false);
+    const checkSession = async (isInitialBoot = false) => {
+      // Do not interrupt AuthScreen while user is in the middle of signup / welcome screen
+      if (isInSignupFlowRef.current && !isInitialBoot) {
         return;
       }
 
-      const { data: profile, error: profileError } = await supabase
-        .from('users')
-        .select('id, name, email, friend_code')
-        .eq('id', authUser.id)
-        .maybeSingle();
-
-      if (!active) return;
-
-      if (profileError) {
-        console.log('Profile check error:', profileError.message);
-        setIsAuthenticated(false);
-        setNeedsProfile(false);
-      } else if (!profile) {
-        setIsAuthenticated(false);
-        setNeedsProfile(true);
-      } else {
-        let code = profile.friend_code;
-        if (!code) {
-          code = generateFriendCode();
-          await supabase.from('users').update({ friend_code: code }).eq('id', authUser.id);
-        }
-
-        const fullUser = {
-          id: authUser.id,
-          name: profile.name,
-          email: profile.email,
-          friend_code: code,
-        };
-
-        setUser(fullUser);
-        setNeedsProfile(false);
-        setIsAuthenticated(true);
-        await loadAppData(authUser.id);
+      if (isInitialBoot) {
+        setInitialLoading(true);
       }
 
-      setAuthLoading(false);
+      try {
+        const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+
+        if (!active) return;
+
+        if (sessionError || !session?.user) {
+          setIsAuthenticated(false);
+          setNeedsProfile(false);
+          return;
+        }
+
+        const authUser = session.user;
+        const resolvedProfile = await ensureAndFetchUserProfile(authUser);
+
+        if (!active) return;
+
+        if (!resolvedProfile) {
+          setIsAuthenticated(false);
+          setNeedsProfile(true);
+        } else {
+          setUser(resolvedProfile);
+          setNeedsProfile(false);
+          setIsAuthenticated(true);
+          await loadAppData(authUser.id);
+        }
+      } finally {
+        if (active && isInitialBoot) {
+          setInitialLoading(false);
+        }
+      }
     };
 
-    checkSession();
+    checkSession(true);
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(() => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_OUT') {
+        setIsAuthenticated(false);
+        setUser({ id: '', name: '', email: '', friend_code: '' });
+        setTransactions([]);
+        setFriends([]);
+        setFriendSummaries([]);
+        return;
+      }
       setTimeout(() => {
-        if (active) checkSession();
+        if (active && !isInSignupFlowRef.current) {
+          checkSession(false);
+        }
       }, 0);
     });
 
@@ -351,7 +424,7 @@ export default function App() {
       active = false;
       subscription.unsubscribe();
     };
-  }, [loadAppData]);
+  }, [ensureAndFetchUserProfile, loadAppData]);
 
   const handleRefreshData = async () => {
     if (user.id) {
@@ -398,7 +471,9 @@ export default function App() {
   const navigateToTab = (tab: string, params?: any) => {
     if (params?.whoOwes) setSendParams(params.whoOwes);
     if (params?.friend) {
-      const matchingSummary = friendSummaries.find((f) => f.friendId === params.friend.id || f.friendId === params.friend.friendId);
+      const matchingSummary = friendSummaries.find(
+        (f) => f.friendId === params.friend.id || f.friendId === params.friend.friendId
+      );
       setHistoryFriend(matchingSummary || params.friend);
     } else if (tab === 'History') {
       setHistoryFriend(null);
@@ -406,7 +481,7 @@ export default function App() {
     setActiveTab(tab);
   };
 
-  if (authLoading) {
+  if (initialLoading) {
     return (
       <SafeAreaView style={styles.loadingContainer}>
         <ActivityIndicator size="large" color="#6b4eff" />
@@ -419,7 +494,11 @@ export default function App() {
     return (
       <AuthScreen
         startOnCompleteProfile={needsProfile}
+        onSignupFlowChange={(inFlow: boolean) => {
+          isInSignupFlowRef.current = inFlow;
+        }}
         onLogin={async (userData: any) => {
+          isInSignupFlowRef.current = false;
           setUser(userData);
           setNeedsProfile(false);
           setIsAuthenticated(true);
@@ -462,12 +541,15 @@ export default function App() {
             friendSummaries={friendSummaries}
             transactions={transactions}
             onRefresh={handleRefreshData}
+            onAcceptPending={handleAcceptPending}
+            onDeclinePending={handleDeclinePending}
           />
         );
       case 'Send':
         return (
           <SendScreen
             initialWhoOwes={sendParams}
+            user={user}
             friends={friends}
             onTransactionAdded={handleRefreshData}
             onNavigate={navigateToTab}

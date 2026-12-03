@@ -5,6 +5,7 @@ import { supabase } from '../services/supabase';
 
 export default function SendScreen({
   initialWhoOwes = 'they',
+  user,
   friends: propFriends = [],
   onTransactionAdded,
   onNavigate,
@@ -15,7 +16,7 @@ export default function SendScreen({
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
   const [friends, setFriends] = useState<any[]>(propFriends);
-  const [myUserId, setMyUserId] = useState<string | null>(null);
+  const [myUserId, setMyUserId] = useState<string | null>(user?.id || null);
   const [isSending, setIsSending] = useState(false);
 
   useEffect(() => {
@@ -25,19 +26,20 @@ export default function SendScreen({
   useEffect(() => {
     const loadUsers = async () => {
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-      setMyUserId(session.user.id);
+      const currentUid = user?.id || session?.user?.id;
+      if (!currentUid) return;
+      setMyUserId(currentUid);
 
       if (propFriends && propFriends.length > 0) {
         setFriends(propFriends);
         return;
       }
 
-      // Fallback: if user hasn't linked friendships yet, show registered users from public.users
+      // Fallback: load other registered users from public.users if no friendships linked yet
       const { data } = await supabase
         .from('users')
         .select('id, name, email, friend_code')
-        .neq('id', session.user.id);
+        .neq('id', currentUid);
 
       if (data) {
         const formatted = data.map((u: any) => ({
@@ -53,7 +55,7 @@ export default function SendScreen({
     };
 
     loadUsers();
-  }, [propFriends]);
+  }, [propFriends, user]);
 
   const handleNumpadPress = (val: string) => {
     if (val === 'back') {
@@ -94,11 +96,27 @@ export default function SendScreen({
 
     setIsSending(true);
     try {
+      // 1. Ensure current user exists in public.users so foreign key constraint succeeds
+      if (user?.id && user?.name) {
+        await supabase.from('users').upsert(
+          [
+            {
+              id: user.id,
+              name: user.name,
+              email: user.email || '',
+              friend_code: user.friend_code || null,
+            },
+          ],
+          { onConflict: 'id' }
+        );
+      }
+
       const isThey = whoOwes === 'they';
       const payerId = isThey ? selectedFriendObj.id : myUserId;
       const payeeId = isThey ? myUserId : selectedFriendObj.id;
       const rawAmount = parseFloat(amount);
 
+      // 2. Insert the transaction into public.transactions
       const { error } = await supabase.from('transactions').insert([
         {
           payer_id: payerId,
@@ -112,6 +130,20 @@ export default function SendScreen({
       if (error) {
         Alert.alert('Error saving transaction', error.message);
         return;
+      }
+
+      // 3. Ensure friendship link exists between the two users
+      const { data: existingFriendship } = await supabase
+        .from('friendships')
+        .select('id')
+        .or(
+          `and(user_id.eq.${myUserId},friend_id.eq.${selectedFriendObj.id}),and(user_id.eq.${selectedFriendObj.id},friend_id.eq.${myUserId})`
+        );
+
+      if (!existingFriendship || existingFriendship.length === 0) {
+        await supabase
+          .from('friendships')
+          .insert([{ user_id: myUserId, friend_id: selectedFriendObj.id }]);
       }
 
       if (onTransactionAdded) {
@@ -332,7 +364,7 @@ export default function SendScreen({
           <View style={styles.pendingBadge}>
             <Ionicons name="time-outline" size={16} color="#F5A623" style={{ marginRight: 6 }} />
             <Text style={styles.pendingBadgeText}>
-              Awaiting confirmation on the Home screen
+              Saved to database · Awaiting confirmation
             </Text>
           </View>
           <TouchableOpacity

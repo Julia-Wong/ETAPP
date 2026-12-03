@@ -292,7 +292,7 @@ export default function HomeScreen({
               <View style={styles.modalWarningBox}>
                 <Text style={styles.modalWarningText}>
                   <Text style={{ fontWeight: 'bold', color: '#B86B11' }}>Confirm transaction: </Text>
-                  Accepting this request marks it as confirmed and updates your running balance with{' '}
+                  Accepting this request marks it as confirmed in the database and updates your running balance with{' '}
                   {selectedPending.name}.
                 </Text>
               </View>

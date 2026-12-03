@@ -10,6 +10,8 @@ export default function HistoryScreen({
   friendSummaries = [],
   transactions = [],
   onRefresh,
+  onAcceptPending,
+  onDeclinePending,
 }: any) {
   const [selectedFriendId, setSelectedFriendId] = useState<string | null>(
     initialFriend?.friendId || initialFriend?.id || null
@@ -55,7 +57,6 @@ export default function HistoryScreen({
       if (!session) return;
       const myUserId = session.user.id;
 
-      // If they owe me (isPositive), they are the payer settling the balance to me (payee)
       const isTheyOweMe = selectedFriend.isPositive;
       const payerId = isTheyOweMe ? selectedFriend.friendId : myUserId;
       const payeeId = isTheyOweMe ? myUserId : selectedFriend.friendId;
@@ -286,6 +287,23 @@ export default function HistoryScreen({
                     </Text>
                   </View>
                 </View>
+
+                {tx.dbStatus === 'pending' && (
+                  <View style={styles.pendingActionRow}>
+                    <TouchableOpacity
+                      style={styles.pendingDeclineBtn}
+                      onPress={() => onDeclinePending && onDeclinePending(tx.id)}
+                    >
+                      <Text style={styles.pendingDeclineText}>Decline</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.pendingAcceptBtn}
+                      onPress={() => onAcceptPending && onAcceptPending(tx.id)}
+                    >
+                      <Text style={styles.pendingAcceptText}>Confirm Transaction</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
               </View>
             ))
           )}
@@ -384,8 +402,7 @@ export default function HistoryScreen({
             <View style={styles.infoBanner}>
               <Text style={styles.infoBannerText}>
                 Once the ${selectedFriend.rawAmount.toFixed(2)} payment between you and{' '}
-                {friendFirstName} is complete, tap "Confirm Paid" below to zero out your running
-                balance.
+                {friendFirstName} is complete, tap "Confirm Paid" below to record the settlement in the database.
               </Text>
             </View>
             <TouchableOpacity
@@ -517,6 +534,31 @@ const styles = StyleSheet.create({
   confirmedText: { color: '#28a745', fontSize: 12, marginLeft: 4 },
   historyAmount: { fontSize: 18, fontWeight: 'bold', marginBottom: 6 },
   historyStatus: { fontSize: 12, color: '#999' },
+  pendingActionRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 14,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: '#f0f0f0',
+  },
+  pendingDeclineBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#FFEBEB',
+    alignItems: 'center',
+  },
+  pendingDeclineText: { color: '#dc3545', fontWeight: '600', fontSize: 13 },
+  pendingAcceptBtn: {
+    flex: 2,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: '#00C875',
+    alignItems: 'center',
+  },
+  pendingAcceptText: { color: 'white', fontWeight: 'bold', fontSize: 13 },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
   modalContent: {
     backgroundColor: 'white',
