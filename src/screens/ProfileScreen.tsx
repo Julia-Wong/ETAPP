@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { getInitials } from '../utils/formatters';
 
 export default function ProfileScreen({
   onLogout,
@@ -12,13 +13,7 @@ export default function ProfileScreen({
   const email = user?.email || '';
   const friendCode = user?.friend_code || '';
 
-  const initials = fullName
-    .trim()
-    .split(/\s+/)
-    .map((p: string) => p[0])
-    .join('')
-    .substring(0, 2)
-    .toUpperCase();
+  const initials = getInitials(fullName);
 
   const handleCopyCode = async () => {
     if (!friendCode) return;
@@ -40,7 +35,7 @@ export default function ProfileScreen({
       <View style={styles.content}>
         <View style={styles.profileCard}>
           <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{initials || '??'}</Text>
+            <Text style={styles.avatarText}>{initials}</Text>
           </View>
           <Text style={styles.name}>{fullName}</Text>
           <Text style={styles.email}>{email}</Text>
@@ -128,7 +123,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 24,
   },
-  codeLabel: { color: 'rgba(255,255,255,0.8)', fontSize: 11, fontWeight: 'bold', marginBottom: 4 },
+  codeLabel: {
+    color: 'rgba(255,255,255,0.8)',
+    fontSize: 11,
+    fontWeight: 'bold',
+    marginBottom: 4,
+  },
   codeValue: { color: 'white', fontSize: 28, fontWeight: 'bold' },
   copyBtn: {
     flexDirection: 'row',

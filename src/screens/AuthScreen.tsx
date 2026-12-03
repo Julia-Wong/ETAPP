@@ -3,10 +3,7 @@ import * as Clipboard from 'expo-clipboard';
 import { useState } from 'react';
 import { Alert, SafeAreaView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { supabase } from '../services/supabase';
-
-const generateFriendCode = () => {
-  return '#' + Math.floor(Math.random() * 16777215).toString(16).toUpperCase().padStart(6, '0');
-};
+import { generateFriendCode } from '../utils/formatters';
 
 export default function AuthScreen({
   onLogin,
@@ -77,7 +74,6 @@ export default function AuthScreen({
     try {
       const randomCode = generateFriendCode();
 
-      // 1. Create the Auth user AND store name + friend_code in auth.users metadata
       const { data: authData, error: authError } = await supabase.auth.signUp({
         email: trimmedEmail,
         password,
@@ -104,7 +100,6 @@ export default function AuthScreen({
       setFriendCode(randomCode);
       setUserId(authData.user.id);
 
-      // 2. Also insert/upsert directly into public.users
       const { error: dbError } = await supabase.from('users').upsert(
         [
           {
@@ -119,7 +114,6 @@ export default function AuthScreen({
 
       if (dbError) {
         console.log('Direct public.users upsert warning:', dbError.message);
-        // Check if row was created by our database trigger
         const { data: triggerRow } = await supabase
           .from('users')
           .select('id, friend_code')
@@ -136,7 +130,6 @@ export default function AuthScreen({
         }
       }
 
-      // 3. Detect if Supabase "Confirm email" setting is still turned ON
       if (!authData.session) {
         setRequiresEmailVerification(true);
         Alert.alert(
@@ -184,7 +177,6 @@ export default function AuthScreen({
         return;
       }
 
-      // Check for existing row in public.users
       const { data: profile, error: profileError } = await supabase
         .from('users')
         .select('id, name, email, friend_code')
@@ -211,7 +203,6 @@ export default function AuthScreen({
         return;
       }
 
-      // Auto-heal missing public.users row using auth.users metadata if available
       const metaName = data.user.user_metadata?.name?.trim();
       const metaCode = data.user.user_metadata?.friend_code || generateFriendCode();
 
@@ -238,7 +229,6 @@ export default function AuthScreen({
         return;
       }
 
-      // If neither public.users nor user_metadata has a name, prompt user to enter it
       setUserId(data.user.id);
       setView('completeProfile');
     } finally {
@@ -257,7 +247,10 @@ export default function AuthScreen({
     setIsSubmitting(true);
 
     try {
-      const { data: { user }, error: userError } = await supabase.auth.getUser();
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
 
       if (userError || !user || !user.email) {
         Alert.alert('Session Expired', 'Please sign in again.');
@@ -267,17 +260,15 @@ export default function AuthScreen({
 
       const randomCode = user.user_metadata?.friend_code || generateFriendCode();
 
-      const { error: saveError } = await supabase
-        .from('users')
-        .upsert(
-          {
-            id: user.id,
-            name,
-            email: user.email,
-            friend_code: randomCode,
-          },
-          { onConflict: 'id' }
-        );
+      const { error: saveError } = await supabase.from('users').upsert(
+        {
+          id: user.id,
+          name,
+          email: user.email,
+          friend_code: randomCode,
+        },
+        { onConflict: 'id' }
+      );
 
       if (saveError) {
         Alert.alert('Error', 'Could not save profile to database: ' + saveError.message);
@@ -357,7 +348,9 @@ export default function AuthScreen({
           <TouchableOpacity style={styles.secondaryBtn} onPress={() => setView('login')}>
             <Text style={styles.secondaryBtnText}>Log In</Text>
           </TouchableOpacity>
-          <Text style={styles.termsText}>By continuing you agree to our Terms & Privacy Policy</Text>
+          <Text style={styles.termsText}>
+            By continuing you agree to our Terms & Privacy Policy
+          </Text>
         </View>
       </View>
     );
@@ -396,7 +389,11 @@ export default function AuthScreen({
               secureTextEntry={!showPassword}
             />
             <TouchableOpacity onPress={() => setShowPassword(!showPassword)}>
-              <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={20} color="#999" />
+              <Ionicons
+                name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                size={20}
+                color="#999"
+              />
             </TouchableOpacity>
           </View>
         </View>
@@ -456,7 +453,11 @@ export default function AuthScreen({
               secureTextEntry={!showPassword}
             />
             <TouchableOpacity onPress={() => setShowPassword(!showPassword)}>
-              <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={20} color="#999" />
+              <Ionicons
+                name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                size={20}
+                color="#999"
+              />
             </TouchableOpacity>
           </View>
         </View>
@@ -486,7 +487,8 @@ export default function AuthScreen({
             Welcome{displayFirstName ? `, ${displayFirstName}` : ''}!
           </Text>
           <Text style={styles.welcomeSubtitle}>
-            Your unique friend code has been saved to the database. Share it so friends can add you.
+            Your unique friend code has been saved to the database. Share it so friends can add
+            you.
           </Text>
           <View style={styles.welcomeCodeCard}>
             <Text style={styles.welcomeCodeLabel}>YOUR FRIEND CODE</Text>
@@ -498,7 +500,8 @@ export default function AuthScreen({
           </View>
           <View style={styles.welcomeNoteCard}>
             <Text style={styles.welcomeNoteText}>
-              📌 Save this code! Friends use it to add you. You can always find it in your Friends & Profile tabs.
+              📌 Save this code! Friends use it to add you. You can always find it in your Friends
+              & Profile tabs.
             </Text>
           </View>
         </View>
@@ -518,7 +521,12 @@ export default function AuthScreen({
 
 const styles = StyleSheet.create({
   landingContainer: { flex: 1, backgroundColor: '#6b4eff', justifyContent: 'space-between' },
-  landingContent: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 20 },
+  landingContent: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+  },
   logoBox: {
     width: 80,
     height: 80,

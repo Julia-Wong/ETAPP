@@ -2,7 +2,9 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { addFriendByCode, fetchUserFriendCode } from '../services/api';
 import { supabase } from '../services/supabase';
+import { FriendSummary } from '../types/models';
 
 export default function FriendsScreen({
   onNavigate,
@@ -20,24 +22,21 @@ export default function FriendsScreen({
     if (user?.id) setMyUserId(user.id);
     if (user?.friend_code) setMyFriendCode(user.friend_code);
 
-    const fetchOwnCode = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
+    const loadOwnCode = async () => {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
       if (!session) return;
       setMyUserId(session.user.id);
 
-      const { data } = await supabase
-        .from('users')
-        .select('friend_code')
-        .eq('id', session.user.id)
-        .maybeSingle();
-
-      if (data?.friend_code) {
-        setMyFriendCode(data.friend_code);
+      const code = await fetchUserFriendCode(session.user.id);
+      if (code) {
+        setMyFriendCode(code);
       }
     };
 
     if (!user?.friend_code) {
-      fetchOwnCode();
+      loadOwnCode();
     }
   }, [user]);
 
@@ -61,78 +60,34 @@ export default function FriendsScreen({
 
     setIsAdding(true);
     try {
-      // 1. Ensure current user exists in public.users so foreign key on friendships never fails
-      if (user?.id && user?.name) {
-        await supabase.from('users').upsert(
-          [
-            {
-              id: user.id,
-              name: user.name,
-              email: user.email || '',
-              friend_code: user.friend_code || myFriendCode,
-            },
-          ],
-          { onConflict: 'id' }
-        );
-      }
+      const result = await addFriendByCode({
+        myUserId,
+        user,
+        myFriendCode,
+        formattedCode,
+      });
 
-      // 2. Look up the friend by friend_code
-      const { data: friendUser, error: searchError } = await supabase
-        .from('users')
-        .select('id, name, email, friend_code')
-        .ilike('friend_code', formattedCode)
-        .maybeSingle();
-
-      if (searchError) {
-        Alert.alert('Database Error', searchError.message);
-        return;
-      }
-
-      if (!friendUser) {
-        Alert.alert('Not Found', `No user found with friend code ${formattedCode}.`);
-        return;
-      }
-
-      if (friendUser.id === myUserId) {
-        Alert.alert('Oops!', "You can't add yourself as a friend.");
-        return;
-      }
-
-      // 3. Check if friendship already exists in either direction
-      const { data: existingRows } = await supabase
-        .from('friendships')
-        .select('id')
-        .or(
-          `and(user_id.eq.${myUserId},friend_id.eq.${friendUser.id}),and(user_id.eq.${friendUser.id},friend_id.eq.${myUserId})`
-        );
-
-      if (existingRows && existingRows.length > 0) {
-        Alert.alert('Already Friends', `${friendUser.name} is already in your friends list!`);
+      if (result.status === 'error') {
+        Alert.alert('Database Error', result.message);
+      } else if (result.status === 'not_found') {
+        Alert.alert('Not Found', result.message);
+      } else if (result.status === 'self') {
+        Alert.alert('Oops!', result.message);
+      } else if (result.status === 'already_friends') {
+        Alert.alert('Already Friends', result.message);
         setAddCode('');
         if (onFriendsUpdated) await onFriendsUpdated();
-        return;
-      }
-
-      // 4. Insert the friendship link
-      const { error: insertError } = await supabase
-        .from('friendships')
-        .insert([{ user_id: myUserId, friend_id: friendUser.id }]);
-
-      if (insertError) {
-        Alert.alert('Could Not Add Friend', insertError.message);
-      } else {
-        Alert.alert('Friend Added!', `You and ${friendUser.name} are now connected.`);
+      } else if (result.status === 'added') {
+        Alert.alert('Friend Added!', result.message);
         setAddCode('');
-        if (onFriendsUpdated) {
-          await onFriendsUpdated();
-        }
+        if (onFriendsUpdated) await onFriendsUpdated();
       }
     } finally {
       setIsAdding(false);
     }
   };
 
-  const filteredFriends = friends.filter((friend: any) => {
+  const filteredFriends = friends.filter((friend: FriendSummary) => {
     const search = searchQuery.trim().toLowerCase();
     if (!search) return true;
     return (
@@ -188,7 +143,10 @@ export default function FriendsScreen({
             <TouchableOpacity
               style={[
                 styles.addBtn,
-                { backgroundColor: addCode.trim().length >= 3 && !isAdding ? '#6b4eff' : '#cbbaf5' },
+                {
+                  backgroundColor:
+                    addCode.trim().length >= 3 && !isAdding ? '#6b4eff' : '#cbbaf5',
+                },
               ]}
               onPress={handleAddFriend}
               disabled={addCode.trim().length < 3 || isAdding}
@@ -206,7 +164,7 @@ export default function FriendsScreen({
                 No friends found. Enter a friend's code above to connect!
               </Text>
             ) : (
-              filteredFriends.map((friend: any) => (
+              filteredFriends.map((friend: FriendSummary) => (
                 <View key={friend.id} style={styles.friendItem}>
                   <View style={[styles.avatar, { backgroundColor: friend.color || '#6b4eff' }]}>
                     <Text style={styles.avatarText}>{friend.initials}</Text>

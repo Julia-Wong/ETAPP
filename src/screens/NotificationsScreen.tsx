@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { NotificationItem } from '../types/models';
 
 export default function NotificationsScreen({
   onBack,
@@ -7,12 +8,12 @@ export default function NotificationsScreen({
   setNotifications,
 }: any) {
   const markAllAsRead = () => {
-    const updated = notifications.map((n: any) => ({ ...n, unread: false }));
+    const updated = notifications.map((n: NotificationItem) => ({ ...n, unread: false }));
     setNotifications(updated);
   };
 
   const markSingleRead = (id: string) => {
-    const updated = notifications.map((n: any) =>
+    const updated = notifications.map((n: NotificationItem) =>
       n.id === id ? { ...n, unread: false } : n
     );
     setNotifications(updated);
@@ -27,7 +28,7 @@ export default function NotificationsScreen({
         </TouchableOpacity>
         <View style={styles.headerRow}>
           <Text style={styles.title}>Notifications</Text>
-          {notifications.some((n: any) => n.unread) && (
+          {notifications.some((n: NotificationItem) => n.unread) && (
             <TouchableOpacity onPress={markAllAsRead}>
               <Text style={styles.markReadText}>Mark all read</Text>
             </TouchableOpacity>
@@ -42,7 +43,7 @@ export default function NotificationsScreen({
             <Text style={styles.emptyText}>No notifications yet</Text>
           </View>
         ) : (
-          notifications.map((item: any) => (
+          notifications.map((item: NotificationItem) => (
             <TouchableOpacity
               key={item.id}
               style={[styles.card, item.unread && styles.unreadCard]}

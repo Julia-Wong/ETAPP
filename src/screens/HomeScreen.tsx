@@ -1,6 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
-import { Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import PendingRequestModal from '../components/PendingRequestModal';
+import { FriendSummary, TransactionItem } from '../types/models';
+import { formatCurrency } from '../utils/formatters';
 
 export default function HomeScreen({
   onNavigate,
@@ -12,13 +15,13 @@ export default function HomeScreen({
   friendSummaries = [],
   unreadCount = 0,
 }: any) {
-  const [selectedPending, setSelectedPending] = useState<any>(null);
+  const [selectedPending, setSelectedPending] = useState<TransactionItem | null>(null);
   const firstName = user?.name?.trim()?.split(' ')[0] || 'there';
 
   let youAreOwed = 0;
   let youOwe = 0;
 
-  friendSummaries.forEach((friend: any) => {
+  friendSummaries.forEach((friend: FriendSummary) => {
     if (!friend.isSettled) {
       if (friend.netBalance > 0) {
         youAreOwed += friend.netBalance;
@@ -30,7 +33,6 @@ export default function HomeScreen({
 
   const netBalance = youAreOwed - youOwe;
   const isNetPositive = netBalance >= 0;
-  const formatMoney = (num: number) => `$${Math.abs(num).toFixed(2)}`;
 
   return (
     <>
@@ -57,16 +59,18 @@ export default function HomeScreen({
           <View style={styles.balanceCard}>
             <Text style={styles.balanceTitle}>NET BALANCE</Text>
             <Text style={styles.balanceAmount}>
-              {Math.abs(netBalance) < 0.01 ? '$0.00' : `${isNetPositive ? '+' : '-'}${formatMoney(netBalance)}`}
+              {Math.abs(netBalance) < 0.01
+                ? '$0.00'
+                : `${isNetPositive ? '+' : '-'}${formatCurrency(netBalance)}`}
             </Text>
             <View style={styles.splitBalances}>
               <View style={styles.splitBox}>
                 <Text style={styles.splitLabel}>You are owed</Text>
-                <Text style={styles.owedAmount}>{formatMoney(youAreOwed)}</Text>
+                <Text style={styles.owedAmount}>{formatCurrency(youAreOwed)}</Text>
               </View>
               <View style={styles.splitBox}>
                 <Text style={styles.splitLabel}>You owe</Text>
-                <Text style={styles.oweAmount}>{formatMoney(youOwe)}</Text>
+                <Text style={styles.oweAmount}>{formatCurrency(youOwe)}</Text>
               </View>
             </View>
           </View>
@@ -108,8 +112,10 @@ export default function HomeScreen({
 
           {pendingRequests.length > 0 && (
             <>
-              <Text style={styles.sectionTitle}>Needs Confirmation ({pendingRequests.length})</Text>
-              {pendingRequests.map((req: any) => (
+              <Text style={styles.sectionTitle}>
+                Needs Confirmation ({pendingRequests.length})
+              </Text>
+              {pendingRequests.map((req: TransactionItem) => (
                 <TouchableOpacity
                   key={req.id}
                   style={styles.responseCard}
@@ -168,7 +174,7 @@ export default function HomeScreen({
                 </Text>
               </View>
             ) : (
-              friendSummaries.slice(0, 4).map((friend: any) => (
+              friendSummaries.slice(0, 4).map((friend: FriendSummary) => (
                 <TouchableOpacity
                   key={friend.id}
                   style={styles.friendItem}
@@ -197,12 +203,10 @@ export default function HomeScreen({
           <Text style={[styles.sectionTitle, { marginTop: 30 }]}>Recent Activity</Text>
           {transactions.length === 0 ? (
             <View style={styles.emptyActivityCard}>
-              <Text style={{ color: '#999', fontSize: 14 }}>
-                No transactions logged yet.
-              </Text>
+              <Text style={{ color: '#999', fontSize: 14 }}>No transactions logged yet.</Text>
             </View>
           ) : (
-            transactions.slice(0, 5).map((tx: any) => (
+            transactions.slice(0, 5).map((tx: TransactionItem) => (
               <TouchableOpacity
                 key={tx.id}
                 style={styles.activityCard}
@@ -216,7 +220,12 @@ export default function HomeScreen({
                     {tx.isPositive ? `${tx.name} → You` : `You → ${tx.name}`}
                   </Text>
                   <Text style={styles.activitySubText}>
-                    "{tx.note}" · {tx.dbStatus === 'pending' ? 'Pending' : tx.isSettlement ? 'Settled' : 'Confirmed'}
+                    "{tx.note}" ·{' '}
+                    {tx.dbStatus === 'pending'
+                      ? 'Pending'
+                      : tx.isSettlement
+                      ? 'Settled'
+                      : 'Confirmed'}
                   </Text>
                 </View>
                 <Text
@@ -236,101 +245,24 @@ export default function HomeScreen({
         </View>
       </ScrollView>
 
-      <Modal
-        animationType="slide"
-        transparent={true}
-        visible={!!selectedPending}
-        onRequestClose={() => setSelectedPending(null)}
-      >
-        {selectedPending && (
-          <View style={styles.modalOverlay}>
-            <View style={styles.modalContent}>
-              <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle}>Pending Request</Text>
-                <TouchableOpacity
-                  style={styles.closeBtn}
-                  onPress={() => setSelectedPending(null)}
-                >
-                  <Ionicons name="close" size={20} color="#666" />
-                </TouchableOpacity>
-              </View>
-              <View style={styles.modalUserCard}>
-                <View
-                  style={[
-                    styles.avatar,
-                    { backgroundColor: selectedPending.color, width: 56, height: 56, borderRadius: 28 },
-                  ]}
-                >
-                  <Text style={[styles.avatarText, { fontSize: 20 }]}>
-                    {selectedPending.initials}
-                  </Text>
-                </View>
-                <View style={styles.modalUserDetails}>
-                  <Text style={styles.modalSayingText}>{selectedPending.name}</Text>
-                  <Text
-                    style={[
-                      styles.modalAmountPositive,
-                      !selectedPending.isPositive && { color: '#dc3545' },
-                    ]}
-                  >
-                    {selectedPending.amount}
-                  </Text>
-                  <Text style={styles.modalOweText}>
-                    {selectedPending.isPositive ? 'they owe you' : 'you owe them'}
-                  </Text>
-                </View>
-              </View>
-              <View style={styles.modalMessageBox}>
-                <Text style={styles.modalMessageLabel}>Message</Text>
-                <Text style={styles.modalMessageText}>"{selectedPending.note}"</Text>
-                <Text style={styles.modalDate}>
-                  {selectedPending.createdAt
-                    ? new Date(selectedPending.createdAt).toLocaleDateString()
-                    : 'Recent'}
-                </Text>
-              </View>
-              <View style={styles.modalWarningBox}>
-                <Text style={styles.modalWarningText}>
-                  <Text style={{ fontWeight: 'bold', color: '#B86B11' }}>Confirm transaction: </Text>
-                  Accepting this request marks it as confirmed in the database and updates your running balance with{' '}
-                  {selectedPending.name}.
-                </Text>
-              </View>
-              <View style={styles.modalActionRow}>
-                <TouchableOpacity
-                  style={styles.modalDeclineBtn}
-                  onPress={() => {
-                    const id = selectedPending.id;
-                    setSelectedPending(null);
-                    if (onDeclinePending) onDeclinePending(id);
-                  }}
-                >
-                  <Ionicons name="close" size={20} color="#dc3545" style={{ marginRight: 6 }} />
-                  <Text style={styles.modalDeclineText}>Decline</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.modalAcceptBtn}
-                  onPress={() => {
-                    const id = selectedPending.id;
-                    setSelectedPending(null);
-                    if (onAcceptPending) onAcceptPending(id);
-                  }}
-                >
-                  <Ionicons name="checkmark" size={20} color="white" style={{ marginRight: 6 }} />
-                  <Text style={styles.modalAcceptText}>Accept</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          </View>
-        )}
-      </Modal>
+      <PendingRequestModal
+        selectedPending={selectedPending}
+        onClose={() => setSelectedPending(null)}
+        onAccept={(id) => onAcceptPending && onAcceptPending(id)}
+        onDecline={(id) => onDeclinePending && onDeclinePending(id)}
+      />
     </>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#6b4eff' },
-  headerBackground: { paddingTop: 60, paddingHorizontal: 20, paddingBottom: 40, backgroundColor: '#6b4eff' },
+  headerBackground: {
+    paddingTop: 60,
+    paddingHorizontal: 20,
+    paddingBottom: 40,
+    backgroundColor: '#6b4eff',
+  },
   headerTop: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -363,10 +295,26 @@ const styles = StyleSheet.create({
   },
   badgeText: { color: 'white', fontSize: 9, fontWeight: 'bold' },
   balanceCard: { backgroundColor: 'rgba(255, 255, 255, 0.15)', borderRadius: 24, padding: 24 },
-  balanceTitle: { color: 'rgba(255, 255, 255, 0.7)', fontSize: 12, fontWeight: '600', letterSpacing: 1 },
-  balanceAmount: { color: 'white', fontSize: 42, fontWeight: 'bold', marginTop: 8, marginBottom: 20 },
+  balanceTitle: {
+    color: 'rgba(255, 255, 255, 0.7)',
+    fontSize: 12,
+    fontWeight: '600',
+    letterSpacing: 1,
+  },
+  balanceAmount: {
+    color: 'white',
+    fontSize: 42,
+    fontWeight: 'bold',
+    marginTop: 8,
+    marginBottom: 20,
+  },
   splitBalances: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
-  splitBox: { flex: 1, backgroundColor: 'rgba(255, 255, 255, 0.1)', padding: 16, borderRadius: 16 },
+  splitBox: {
+    flex: 1,
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    padding: 16,
+    borderRadius: 16,
+  },
   splitLabel: { color: 'rgba(255, 255, 255, 0.8)', fontSize: 12, marginBottom: 4 },
   owedAmount: { color: '#00E676', fontSize: 18, fontWeight: 'bold' },
   oweAmount: { color: '#FF7A7A', fontSize: 18, fontWeight: 'bold' },
@@ -397,9 +345,20 @@ const styles = StyleSheet.create({
     marginTop: -60,
   },
   actionItem: { alignItems: 'center', gap: 8 },
-  actionIconBg: { width: 56, height: 56, borderRadius: 20, justifyContent: 'center', alignItems: 'center' },
+  actionIconBg: {
+    width: 56,
+    height: 56,
+    borderRadius: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   actionText: { fontSize: 12, color: '#666', fontWeight: '500' },
-  sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 15 },
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 15,
+  },
   sectionTitle: { fontSize: 18, fontWeight: 'bold', color: '#333', marginBottom: 15 },
   seeAllText: { color: '#6b4eff', fontSize: 14, fontWeight: '600' },
   responseCard: {
@@ -410,7 +369,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 16,
   },
-  avatar: { width: 44, height: 44, borderRadius: 22, justifyContent: 'center', alignItems: 'center', marginRight: 16 },
+  avatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 16,
+  },
   avatarText: { color: 'white', fontWeight: 'bold', fontSize: 16 },
   responseDetails: { flex: 1 },
   responseMainText: { fontSize: 14, color: '#666' },
@@ -472,63 +438,4 @@ const styles = StyleSheet.create({
   activityDetails: { flex: 1 },
   activityMainText: { fontSize: 16, fontWeight: '600', color: '#333', marginBottom: 4 },
   activitySubText: { fontSize: 13, color: '#999' },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
-  modalContent: {
-    backgroundColor: 'white',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: 24,
-    minHeight: 400,
-  },
-  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 },
-  modalTitle: { fontSize: 20, fontWeight: 'bold', color: '#1a1a1a' },
-  closeBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#f0f0f0',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  modalUserCard: {
-    backgroundColor: '#f8f9fc',
-    borderRadius: 20,
-    padding: 20,
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  modalUserDetails: { flex: 1 },
-  modalSayingText: { fontSize: 14, color: '#666', marginBottom: 4 },
-  modalAmountPositive: { fontSize: 28, fontWeight: 'bold', color: '#00C875', marginBottom: 4 },
-  modalOweText: { fontSize: 14, color: '#666' },
-  modalMessageBox: { borderWidth: 1, borderColor: '#f0f0f0', borderRadius: 16, padding: 16, marginBottom: 16 },
-  modalMessageLabel: { fontSize: 12, color: '#999', marginBottom: 8 },
-  modalMessageText: { fontSize: 16, color: '#333', fontWeight: '500', marginBottom: 8 },
-  modalDate: { fontSize: 12, color: '#999' },
-  modalWarningBox: { backgroundColor: '#FFFBE6', padding: 16, borderRadius: 12, marginBottom: 24 },
-  modalWarningText: { fontSize: 13, color: '#885000', lineHeight: 18 },
-  modalActionRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 12, paddingBottom: 20 },
-  modalDeclineBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 16,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#FFEBEB',
-    backgroundColor: 'white',
-  },
-  modalDeclineText: { color: '#dc3545', fontSize: 16, fontWeight: 'bold' },
-  modalAcceptBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 16,
-    borderRadius: 16,
-    backgroundColor: '#00C875',
-  },
-  modalAcceptText: { color: 'white', fontSize: 16, fontWeight: 'bold' },
 });

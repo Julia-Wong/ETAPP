@@ -1,6 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import Numpad from '../components/Numpad';
+import { createPendingTransaction, fetchFallbackUsers } from '../services/api';
 import { supabase } from '../services/supabase';
 
 export default function SendScreen({
@@ -25,7 +27,9 @@ export default function SendScreen({
 
   useEffect(() => {
     const loadUsers = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
       const currentUid = user?.id || session?.user?.id;
       if (!currentUid) return;
       setMyUserId(currentUid);
@@ -35,23 +39,8 @@ export default function SendScreen({
         return;
       }
 
-      // Fallback: load other registered users from public.users if no friendships linked yet
-      const { data } = await supabase
-        .from('users')
-        .select('id, name, email, friend_code')
-        .neq('id', currentUid);
-
-      if (data) {
-        const formatted = data.map((u: any) => ({
-          id: u.id,
-          initials: u.name ? u.name.substring(0, 2).toUpperCase() : '??',
-          name: u.name || 'User',
-          handle: u.email ? `@${u.email.split('@')[0]}` : (u.friend_code || '@user'),
-          color: '#6b4eff',
-          code: u.friend_code || '',
-        }));
-        setFriends(formatted);
-      }
+      const fallback = await fetchFallbackUsers(currentUid);
+      setFriends(fallback);
     };
 
     loadUsers();
@@ -96,54 +85,24 @@ export default function SendScreen({
 
     setIsSending(true);
     try {
-      // 1. Ensure current user exists in public.users so foreign key constraint succeeds
-      if (user?.id && user?.name) {
-        await supabase.from('users').upsert(
-          [
-            {
-              id: user.id,
-              name: user.name,
-              email: user.email || '',
-              friend_code: user.friend_code || null,
-            },
-          ],
-          { onConflict: 'id' }
-        );
-      }
-
       const isThey = whoOwes === 'they';
       const payerId = isThey ? selectedFriendObj.id : myUserId;
       const payeeId = isThey ? myUserId : selectedFriendObj.id;
       const rawAmount = parseFloat(amount);
 
-      // 2. Insert the transaction into public.transactions
-      const { error } = await supabase.from('transactions').insert([
-        {
-          payer_id: payerId,
-          payee_id: payeeId,
-          amount: rawAmount,
-          description: note.trim() || 'Shared Expense',
-          status: 'pending',
-        },
-      ]);
+      const { error } = await createPendingTransaction({
+        user,
+        payerId,
+        payeeId,
+        myUserId,
+        friendId: selectedFriendObj.id,
+        amount: rawAmount,
+        description: note.trim() || 'Shared Expense',
+      });
 
       if (error) {
         Alert.alert('Error saving transaction', error.message);
         return;
-      }
-
-      // 3. Ensure friendship link exists between the two users
-      const { data: existingFriendship } = await supabase
-        .from('friendships')
-        .select('id')
-        .or(
-          `and(user_id.eq.${myUserId},friend_id.eq.${selectedFriendObj.id}),and(user_id.eq.${selectedFriendObj.id},friend_id.eq.${myUserId})`
-        );
-
-      if (!existingFriendship || existingFriendship.length === 0) {
-        await supabase
-          .from('friendships')
-          .insert([{ user_id: myUserId, friend_id: selectedFriendObj.id }]);
       }
 
       if (onTransactionAdded) {
@@ -175,7 +134,11 @@ export default function SendScreen({
               </Text>
             </TouchableOpacity>
           ) : (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.friendsList}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.friendsList}
+            >
               {friends.map((friend) => {
                 const isSelected = selectedFriend === friend.id;
                 return (
@@ -256,21 +219,7 @@ export default function SendScreen({
           />
         </View>
 
-        <View style={styles.numpad}>
-          {['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'back'].map((key) => (
-            <TouchableOpacity
-              key={key}
-              style={styles.numKey}
-              onPress={() => handleNumpadPress(key)}
-            >
-              {key === 'back' ? (
-                <Ionicons name="backspace-outline" size={24} color="#333" />
-              ) : (
-                <Text style={styles.numText}>{key}</Text>
-              )}
-            </TouchableOpacity>
-          ))}
-        </View>
+        <Numpad onKeyPress={handleNumpadPress} />
 
         <TouchableOpacity
           style={[styles.submitBtn, isReady && styles.submitBtnReady]}
@@ -302,7 +251,12 @@ export default function SendScreen({
 
         <View style={styles.confirmContent}>
           <View style={styles.confirmFriendCard}>
-            <View style={[styles.avatarLarge, { backgroundColor: selectedFriendObj.color || '#6b4eff' }]}>
+            <View
+              style={[
+                styles.avatarLarge,
+                { backgroundColor: selectedFriendObj.color || '#6b4eff' },
+              ]}
+            >
               <Text style={styles.avatarTextLarge}>{selectedFriendObj.initials}</Text>
             </View>
             <View>
@@ -338,9 +292,7 @@ export default function SendScreen({
             onPress={handleConfirmSend}
             disabled={isSending}
           >
-            <Text style={styles.sendBtnText}>
-              {isSending ? 'Sending...' : 'Send Request'}
-            </Text>
+            <Text style={styles.sendBtnText}>{isSending ? 'Sending...' : 'Send Request'}</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -443,27 +395,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: '#333',
   },
-  numpad: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    paddingHorizontal: 10,
-    justifyContent: 'center',
-  },
-  numKey: {
-    width: '30%',
-    aspectRatio: 2.2,
-    backgroundColor: 'white',
-    margin: '1.5%',
-    borderRadius: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 1,
-  },
-  numText: { fontSize: 24, fontWeight: '500', color: '#333' },
   submitBtn: {
     backgroundColor: '#cbbaf5',
     marginHorizontal: 20,
