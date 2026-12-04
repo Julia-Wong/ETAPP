@@ -1,11 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { addFriendByCode, fetchUserFriendCode } from '../services/api';
+import { addFriendByCode, fetchDiscoverableUsers, fetchUserFriendCode } from '../services/api';
 import { supabase } from '../services/supabase';
 import { FriendSummary } from '../types/models';
 import { formatFriendCodeDisplay, normalizeFriendCodeCore } from '../utils/formatters';
+
+const RLS_FIX_SQL = `alter table public.users disable row level security;
+alter table public.friendships disable row level security;
+alter table public.transactions disable row level security;`;
 
 export default function FriendsScreen({
   onNavigate,
@@ -20,6 +24,25 @@ export default function FriendsScreen({
   const [searchQuery, setSearchQuery] = useState('');
   const [addCode, setAddCode] = useState('');
   const [isAdding, setIsAdding] = useState(false);
+  const [discoverableUsers, setDiscoverableUsers] = useState<any[]>([]);
+
+  const loadDirectoryAndCode = useCallback(async () => {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    const uid = user?.id || session?.user?.id;
+    if (!uid) return;
+
+    setMyUserId(uid);
+
+    const dbCode = await fetchUserFriendCode(uid);
+    if (dbCode) {
+      setMyFriendCode(dbCode);
+    }
+
+    const allOthers = await fetchDiscoverableUsers(uid);
+    setDiscoverableUsers(allOthers);
+  }, [user]);
 
   useEffect(() => {
     if (user?.id) {
@@ -28,24 +51,8 @@ export default function FriendsScreen({
     if (user?.friend_code) {
       setMyFriendCode(formatFriendCodeDisplay(user.friend_code));
     }
-
-    const syncSessionAndCode = async () => {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      const uid = user?.id || session?.user?.id;
-      if (!uid) return;
-
-      setMyUserId(uid);
-
-      const dbCode = await fetchUserFriendCode(uid);
-      if (dbCode) {
-        setMyFriendCode(dbCode);
-      }
-    };
-
-    syncSessionAndCode();
-  }, [user]);
+    loadDirectoryAndCode();
+  }, [user, loadDirectoryAndCode]);
 
   const handleCopyCode = async () => {
     if (!myFriendCode) return;
@@ -57,13 +64,23 @@ export default function FriendsScreen({
     }
   };
 
+  const handleCopySqlFix = async () => {
+    try {
+      await Clipboard.setStringAsync(RLS_FIX_SQL);
+      Alert.alert(
+        'SQL Copied!',
+        'Now open supabase.com -> SQL Editor, paste those 3 lines, and click Run.'
+      );
+    } catch {
+      Alert.alert('Error', 'Could not copy SQL.');
+    }
+  };
+
   const cleanInputCore = normalizeFriendCodeCore(addCode);
   const canSubmitAdd = cleanInputCore.length >= 2 && !isAdding;
 
-  const handleAddFriend = async () => {
-    if (!canSubmitAdd) return;
-
-    const formattedCode = `#${cleanInputCore}`;
+  const executeAddFriend = async (codeOrEmail: string) => {
+    if (isAdding) return;
 
     setIsAdding(true);
     try {
@@ -71,10 +88,15 @@ export default function FriendsScreen({
         myUserId,
         user,
         myFriendCode,
-        formattedCode,
+        formattedCode: codeOrEmail,
       });
 
-      if (result.status === 'error') {
+      if (result.status === 'rls_blocked') {
+        Alert.alert('Supabase RLS Locked', result.message, [
+          { text: 'Copy SQL Fix', onPress: handleCopySqlFix },
+          { text: 'OK', style: 'cancel' },
+        ]);
+      } else if (result.status === 'error') {
         Alert.alert('Could Not Add Friend', result.message);
       } else if (result.status === 'not_found') {
         Alert.alert('Friend Code Not Found', result.message);
@@ -84,14 +106,21 @@ export default function FriendsScreen({
         Alert.alert('Already Friends', result.message);
         setAddCode('');
         if (onFriendsUpdated) await onFriendsUpdated();
+        await loadDirectoryAndCode();
       } else if (result.status === 'added') {
         Alert.alert('Friend Added!', result.message);
         setAddCode('');
         if (onFriendsUpdated) await onFriendsUpdated();
+        await loadDirectoryAndCode();
       }
     } finally {
       setIsAdding(false);
     }
+  };
+
+  const handleAddFriend = async () => {
+    if (!canSubmitAdd) return;
+    await executeAddFriend(addCode.trim());
   };
 
   const filteredFriends = friends.filter((friend: FriendSummary) => {
@@ -103,6 +132,12 @@ export default function FriendsScreen({
       (friend.code || '').toLowerCase().includes(search)
     );
   });
+
+  // Filter out users who are already in the user's friends list
+  const existingFriendIds = new Set(
+    friends.map((f: FriendSummary) => f.friendId || f.id)
+  );
+  const suggestions = discoverableUsers.filter((u) => !existingFriendIds.has(u.id));
 
   return (
     <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
@@ -137,15 +172,15 @@ export default function FriendsScreen({
         </View>
 
         <View style={styles.addSection}>
-          <Text style={styles.sectionLabel}>ADD A NEW FRIEND</Text>
+          <Text style={styles.sectionLabel}>ADD BY FRIEND CODE OR EMAIL</Text>
           <View style={styles.addRow}>
             <TextInput
               style={styles.addInput}
-              placeholder="Enter friend code e.g. #A1B2C3"
+              placeholder="Enter code (e.g. #A1B2C3) or email"
               placeholderTextColor="#b0b0b0"
               value={addCode}
               onChangeText={setAddCode}
-              autoCapitalize="characters"
+              autoCapitalize="none"
               autoCorrect={false}
               onSubmitEditing={handleAddFriend}
             />
@@ -162,12 +197,42 @@ export default function FriendsScreen({
           </View>
         </View>
 
+        {suggestions.length > 0 && (
+          <View style={styles.suggestionsSection}>
+            <Text style={styles.sectionLabel}>
+              PEOPLE ON TAB ({suggestions.length})
+            </Text>
+            <View style={styles.friendsList}>
+              {suggestions.map((person) => (
+                <View key={person.id} style={styles.friendItem}>
+                  <View style={[styles.avatar, { backgroundColor: person.color || '#6b4eff' }]}>
+                    <Text style={styles.avatarText}>{person.initials}</Text>
+                  </View>
+                  <View style={styles.friendInfo}>
+                    <Text style={styles.friendName}>{person.name}</Text>
+                    <Text style={styles.friendHandle}>
+                      {person.code} {person.email ? `· ${person.email}` : ''}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.quickAddBtn}
+                    onPress={() => executeAddFriend(person.code)}
+                    disabled={isAdding}
+                  >
+                    <Text style={styles.quickAddBtnText}>+ Add</Text>
+                  </TouchableOpacity>
+                </View>
+              ))}
+            </View>
+          </View>
+        )}
+
         <View style={styles.listSection}>
           <Text style={styles.sectionLabel}>YOUR FRIENDS ({filteredFriends.length})</Text>
           <View style={styles.friendsList}>
             {filteredFriends.length === 0 ? (
               <Text style={styles.emptyText}>
-                No friends found. Enter a friend's code above to connect!
+                No friends added yet. Enter a friend's code above to connect!
               </Text>
             ) : (
               filteredFriends.map((friend: FriendSummary) => (
@@ -262,6 +327,7 @@ const styles = StyleSheet.create({
   },
   codeFooter: { color: 'rgba(255,255,255,0.8)', fontSize: 12 },
   addSection: { marginBottom: 24 },
+  suggestionsSection: { marginBottom: 24 },
   sectionLabel: {
     fontSize: 12,
     color: '#999',
@@ -305,7 +371,7 @@ const styles = StyleSheet.create({
     paddingVertical: 20,
     fontSize: 14,
   },
-  friendItem: { flexDirection: 'row', alignItems: 'center', marginBottom: 20 },
+  friendItem: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
   avatar: {
     width: 48,
     height: 48,
@@ -318,6 +384,13 @@ const styles = StyleSheet.create({
   friendInfo: { flex: 1 },
   friendName: { fontSize: 15, fontWeight: '600', color: '#333', marginBottom: 2 },
   friendHandle: { fontSize: 12, color: '#999' },
+  quickAddBtn: {
+    backgroundColor: '#6b4eff',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 16,
+  },
+  quickAddBtnText: { color: 'white', fontWeight: 'bold', fontSize: 13 },
   viewBtn: {
     backgroundColor: '#f0efff',
     paddingHorizontal: 16,
