@@ -5,6 +5,7 @@ import { Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View 
 import { addFriendByCode, fetchUserFriendCode } from '../services/api';
 import { supabase } from '../services/supabase';
 import { FriendSummary } from '../types/models';
+import { formatFriendCodeDisplay, normalizeFriendCodeCore } from '../utils/formatters';
 
 export default function FriendsScreen({
   onNavigate,
@@ -13,31 +14,37 @@ export default function FriendsScreen({
   onFriendsUpdated,
 }: any) {
   const [myUserId, setMyUserId] = useState<string | null>(user?.id || null);
-  const [myFriendCode, setMyFriendCode] = useState<string>(user?.friend_code || '');
+  const [myFriendCode, setMyFriendCode] = useState<string>(
+    formatFriendCodeDisplay(user?.friend_code || '')
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [addCode, setAddCode] = useState('');
   const [isAdding, setIsAdding] = useState(false);
 
   useEffect(() => {
-    if (user?.id) setMyUserId(user.id);
-    if (user?.friend_code) setMyFriendCode(user.friend_code);
+    if (user?.id) {
+      setMyUserId(user.id);
+    }
+    if (user?.friend_code) {
+      setMyFriendCode(formatFriendCodeDisplay(user.friend_code));
+    }
 
-    const loadOwnCode = async () => {
+    const syncSessionAndCode = async () => {
       const {
         data: { session },
       } = await supabase.auth.getSession();
-      if (!session) return;
-      setMyUserId(session.user.id);
+      const uid = user?.id || session?.user?.id;
+      if (!uid) return;
 
-      const code = await fetchUserFriendCode(session.user.id);
-      if (code) {
-        setMyFriendCode(code);
+      setMyUserId(uid);
+
+      const dbCode = await fetchUserFriendCode(uid);
+      if (dbCode) {
+        setMyFriendCode(dbCode);
       }
     };
 
-    if (!user?.friend_code) {
-      loadOwnCode();
-    }
+    syncSessionAndCode();
   }, [user]);
 
   const handleCopyCode = async () => {
@@ -50,13 +57,13 @@ export default function FriendsScreen({
     }
   };
 
-  const handleAddFriend = async () => {
-    if (!addCode.trim() || !myUserId || isAdding) return;
+  const cleanInputCore = normalizeFriendCodeCore(addCode);
+  const canSubmitAdd = cleanInputCore.length >= 2 && !isAdding;
 
-    let formattedCode = addCode.trim().toUpperCase();
-    if (!formattedCode.startsWith('#')) {
-      formattedCode = '#' + formattedCode;
-    }
+  const handleAddFriend = async () => {
+    if (!canSubmitAdd) return;
+
+    const formattedCode = `#${cleanInputCore}`;
 
     setIsAdding(true);
     try {
@@ -68,9 +75,9 @@ export default function FriendsScreen({
       });
 
       if (result.status === 'error') {
-        Alert.alert('Database Error', result.message);
+        Alert.alert('Could Not Add Friend', result.message);
       } else if (result.status === 'not_found') {
-        Alert.alert('Not Found', result.message);
+        Alert.alert('Friend Code Not Found', result.message);
       } else if (result.status === 'self') {
         Alert.alert('Oops!', result.message);
       } else if (result.status === 'already_friends') {
@@ -139,17 +146,16 @@ export default function FriendsScreen({
               value={addCode}
               onChangeText={setAddCode}
               autoCapitalize="characters"
+              autoCorrect={false}
+              onSubmitEditing={handleAddFriend}
             />
             <TouchableOpacity
               style={[
                 styles.addBtn,
-                {
-                  backgroundColor:
-                    addCode.trim().length >= 3 && !isAdding ? '#6b4eff' : '#cbbaf5',
-                },
+                { backgroundColor: canSubmitAdd ? '#6b4eff' : '#cbbaf5' },
               ]}
               onPress={handleAddFriend}
-              disabled={addCode.trim().length < 3 || isAdding}
+              disabled={!canSubmitAdd}
             >
               <Text style={styles.addBtnText}>{isAdding ? '...' : 'Add'}</Text>
             </TouchableOpacity>

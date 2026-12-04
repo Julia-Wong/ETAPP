@@ -28,6 +28,16 @@ export const generateFriendCode = (): string => {
   );
 };
 
+export const normalizeFriendCodeCore = (code: string): string => {
+  if (!code) return '';
+  return code.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+};
+
+export const formatFriendCodeDisplay = (code: string): string => {
+  const core = normalizeFriendCodeCore(code);
+  return core ? `#${core}` : '';
+};
+
 export const formatCurrency = (num: number): string => {
   return `$${Math.abs(num).toFixed(2)}`;
 };

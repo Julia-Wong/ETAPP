@@ -3,7 +3,7 @@ import * as Clipboard from 'expo-clipboard';
 import { useState } from 'react';
 import { Alert, SafeAreaView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { supabase } from '../services/supabase';
-import { generateFriendCode } from '../utils/formatters';
+import { formatFriendCodeDisplay, generateFriendCode } from '../utils/formatters';
 
 export default function AuthScreen({
   onLogin,
@@ -47,7 +47,7 @@ export default function AuthScreen({
       id: userId,
       name: fullName.trim(),
       email: email.trim().toLowerCase(),
-      friend_code: friendCode,
+      friend_code: formatFriendCodeDisplay(friendCode),
     });
   };
 
@@ -123,10 +123,21 @@ export default function AuthScreen({
         if (!triggerRow) {
           Alert.alert(
             'Database Permission Notice',
-            `Your login was created, but public.users rejected the profile row (${dbError.message}). Make sure you ran the SQL RLS & Trigger script in your Supabase SQL Editor.`
+            `Your login was created, but public.users rejected the profile row (${dbError.message}). Make sure you ran the SQL RLS script in your Supabase SQL Editor.`
           );
         } else if (triggerRow.friend_code) {
-          setFriendCode(triggerRow.friend_code);
+          setFriendCode(formatFriendCodeDisplay(triggerRow.friend_code));
+        }
+      } else {
+        // Verify exact friend_code stored in public.users
+        const { data: savedRow } = await supabase
+          .from('users')
+          .select('friend_code')
+          .eq('id', authData.user.id)
+          .maybeSingle();
+
+        if (savedRow?.friend_code) {
+          setFriendCode(formatFriendCodeDisplay(savedRow.friend_code));
         }
       }
 
@@ -188,9 +199,13 @@ export default function AuthScreen({
       }
 
       if (profile) {
-        let code = profile.friend_code;
+        let code = formatFriendCodeDisplay(profile.friend_code);
         if (!code) {
-          code = data.user.user_metadata?.friend_code || generateFriendCode();
+          code =
+            formatFriendCodeDisplay(data.user.user_metadata?.friend_code) ||
+            generateFriendCode();
+          await supabase.from('users').update({ friend_code: code }).eq('id', data.user.id);
+        } else if (code !== profile.friend_code) {
           await supabase.from('users').update({ friend_code: code }).eq('id', data.user.id);
         }
 
@@ -204,7 +219,8 @@ export default function AuthScreen({
       }
 
       const metaName = data.user.user_metadata?.name?.trim();
-      const metaCode = data.user.user_metadata?.friend_code || generateFriendCode();
+      const metaCode =
+        formatFriendCodeDisplay(data.user.user_metadata?.friend_code) || generateFriendCode();
 
       if (metaName) {
         const recoveredProfile = {
@@ -258,7 +274,8 @@ export default function AuthScreen({
         return;
       }
 
-      const randomCode = user.user_metadata?.friend_code || generateFriendCode();
+      const randomCode =
+        formatFriendCodeDisplay(user.user_metadata?.friend_code) || generateFriendCode();
 
       const { error: saveError } = await supabase.from('users').upsert(
         {

@@ -1,9 +1,11 @@
 import { UserProfile } from '../types/models';
 import {
-    buildTransactionsAndSummaries,
-    generateFriendCode,
-    getAvatarColor,
-    getInitials,
+  buildTransactionsAndSummaries,
+  formatFriendCodeDisplay,
+  generateFriendCode,
+  getAvatarColor,
+  getInitials,
+  normalizeFriendCodeCore,
 } from '../utils/formatters';
 import { supabase } from './supabase';
 
@@ -21,9 +23,12 @@ export const ensureAndFetchUserProfile = async (authUser: any): Promise<UserProf
   }
 
   if (existingProfile) {
-    let code = existingProfile.friend_code;
+    let code = formatFriendCodeDisplay(existingProfile.friend_code);
     if (!code) {
-      code = authUser.user_metadata?.friend_code || generateFriendCode();
+      code =
+        formatFriendCodeDisplay(authUser.user_metadata?.friend_code) || generateFriendCode();
+      await supabase.from('users').update({ friend_code: code }).eq('id', authUser.id);
+    } else if (code !== existingProfile.friend_code) {
       await supabase.from('users').update({ friend_code: code }).eq('id', authUser.id);
     }
     return {
@@ -41,7 +46,8 @@ export const ensureAndFetchUserProfile = async (authUser: any): Promise<UserProf
     return null;
   }
 
-  const code = authUser.user_metadata?.friend_code || generateFriendCode();
+  const code =
+    formatFriendCodeDisplay(authUser.user_metadata?.friend_code) || generateFriendCode();
   const newProfile: UserProfile = {
     id: authUser.id,
     name: fallbackName,
@@ -110,12 +116,13 @@ export const fetchUserAppData = async (userId: string, readNotificationIds: stri
 
     if (userProfiles) {
       userProfiles.forEach((u: any) => {
+        const displayCode = formatFriendCodeDisplay(u.friend_code);
         userMap[u.id] = {
           id: u.id,
           name: u.name || 'User',
           email: u.email || '',
-          code: u.friend_code || '',
-          handle: u.email ? `@${u.email.split('@')[0]}` : u.friend_code || '@user',
+          code: displayCode,
+          handle: u.email ? `@${u.email.split('@')[0]}` : displayCode || '@user',
           initials: getInitials(u.name || 'User'),
           color: getAvatarColor(u.id || u.name),
         };
@@ -150,17 +157,16 @@ export const createPendingTransaction = async (params: {
   description: string;
 }) => {
   if (params.user?.id && params.user?.name) {
-    await supabase.from('users').upsert(
-      [
-        {
-          id: params.user.id,
-          name: params.user.name,
-          email: params.user.email || '',
-          friend_code: params.user.friend_code || null,
-        },
-      ],
-      { onConflict: 'id' }
-    );
+    const payload: Record<string, any> = {
+      id: params.user.id,
+      name: params.user.name,
+      email: params.user.email || '',
+    };
+    const cleanCode = formatFriendCodeDisplay(params.user.friend_code);
+    if (cleanCode) {
+      payload.friend_code = cleanCode;
+    }
+    await supabase.from('users').upsert([payload], { onConflict: 'id' });
   }
 
   const { error } = await supabase.from('transactions').insert([
@@ -217,14 +223,17 @@ export const fetchFallbackUsers = async (currentUid: string) => {
 
   if (!data) return [];
 
-  return data.map((u: any) => ({
-    id: u.id,
-    initials: getInitials(u.name || 'User'),
-    name: u.name || 'User',
-    handle: u.email ? `@${u.email.split('@')[0]}` : u.friend_code || '@user',
-    color: getAvatarColor(u.id || u.name),
-    code: u.friend_code || '',
-  }));
+  return data.map((u: any) => {
+    const displayCode = formatFriendCodeDisplay(u.friend_code);
+    return {
+      id: u.id,
+      initials: getInitials(u.name || 'User'),
+      name: u.name || 'User',
+      handle: u.email ? `@${u.email.split('@')[0]}` : displayCode || '@user',
+      color: getAvatarColor(u.id || u.name),
+      code: displayCode,
+    };
+  });
 };
 
 export const fetchUserFriendCode = async (userId: string): Promise<string | null> => {
@@ -234,68 +243,181 @@ export const fetchUserFriendCode = async (userId: string): Promise<string | null
     .eq('id', userId)
     .maybeSingle();
 
-  return data?.friend_code || null;
+  if (data?.friend_code) {
+    return formatFriendCodeDisplay(data.friend_code);
+  }
+  return null;
 };
 
 export const addFriendByCode = async (params: {
-  myUserId: string;
+  myUserId?: string | null;
   user?: UserProfile;
   myFriendCode?: string;
   formattedCode: string;
 }) => {
-  if (params.user?.id && params.user?.name) {
+  // 1. Resolve the current user's ID reliably from props or live Supabase session
+  let currentUserId = params.myUserId || params.user?.id || null;
+  if (!currentUserId) {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    currentUserId = session?.user?.id || null;
+  }
+
+  if (!currentUserId) {
+    return {
+      status: 'error' as const,
+      message: 'Could not verify your active session. Please log out and sign back in.',
+    };
+  }
+
+  // 2. Ensure the current user exists in public.users without overwriting an existing friend_code with empty string
+  const { data: myRow } = await supabase
+    .from('users')
+    .select('id, friend_code')
+    .eq('id', currentUserId)
+    .maybeSingle();
+
+  if (!myRow && params.user?.name) {
+    const validOwnCode =
+      formatFriendCodeDisplay(params.user.friend_code) ||
+      formatFriendCodeDisplay(params.myFriendCode || '') ||
+      generateFriendCode();
+
     await supabase.from('users').upsert(
       [
         {
-          id: params.user.id,
+          id: currentUserId,
           name: params.user.name,
           email: params.user.email || '',
-          friend_code: params.user.friend_code || params.myFriendCode,
+          friend_code: validOwnCode,
         },
       ],
       { onConflict: 'id' }
     );
   }
 
-  const { data: friendUser, error: searchError } = await supabase
-    .from('users')
-    .select('id, name, email, friend_code')
-    .ilike('friend_code', params.formattedCode)
-    .maybeSingle();
-
-  if (searchError) {
-    return { status: 'error' as const, message: searchError.message };
-  }
-
-  if (!friendUser) {
+  // 3. Normalize the target friend code (strip '#', spaces, and symbols)
+  const targetCore = normalizeFriendCodeCore(params.formattedCode);
+  if (!targetCore) {
     return {
       status: 'not_found' as const,
-      message: `No user found with friend code ${params.formattedCode}.`,
+      message: 'Please enter a valid friend code (e.g. #A1B2C3).',
     };
   }
 
-  if (friendUser.id === params.myUserId) {
-    return { status: 'self' as const, message: "You can't add yourself as a friend." };
+  // Check if the user entered their own friend code
+  const myOwnCore = normalizeFriendCodeCore(
+    myRow?.friend_code || params.myFriendCode || params.user?.friend_code || ''
+  );
+  if (myOwnCore && targetCore === myOwnCore) {
+    return {
+      status: 'self' as const,
+      message: "You can't add yourself as a friend.",
+    };
   }
 
+  let matchedFriend: { id: string; name: string; email: string; friend_code: string } | null =
+    null;
+
+  // Strategy A: Try calling the RLS-bypassing RPC function if created in Supabase
+  const { data: rpcRows, error: rpcError } = await supabase.rpc('lookup_user_by_friend_code', {
+    search_code: targetCore,
+  });
+
+  if (!rpcError && Array.isArray(rpcRows) && rpcRows.length > 0) {
+    matchedFriend = rpcRows[0];
+  }
+
+  // Strategy B: Wildcard ilike search on public.users (avoids '#' URL-encoding issues & handles with/without '#')
+  if (!matchedFriend) {
+    const { data: ilikeRows, error: ilikeError } = await supabase
+      .from('users')
+      .select('id, name, email, friend_code')
+      .ilike('friend_code', `%${targetCore}%`)
+      .limit(10);
+
+    if (ilikeError) {
+      console.log('Friend code ilike search error:', ilikeError.message);
+    }
+
+    if (ilikeRows && ilikeRows.length > 0) {
+      const exactMatch = ilikeRows.find(
+        (u: any) => normalizeFriendCodeCore(u.friend_code) === targetCore
+      );
+      matchedFriend = exactMatch || ilikeRows[0];
+    }
+  }
+
+  // Strategy C: Full table scan with JavaScript normalization + RLS diagnostic check
+  if (!matchedFriend) {
+    const { data: allVisibleUsers, error: scanError } = await supabase
+      .from('users')
+      .select('id, name, email, friend_code');
+
+    if (scanError) {
+      return {
+        status: 'error' as const,
+        message: `Database query failed: ${scanError.message}`,
+      };
+    }
+
+    if (allVisibleUsers && allVisibleUsers.length > 0) {
+      const found = allVisibleUsers.find(
+        (u: any) => normalizeFriendCodeCore(u.friend_code) === targetCore
+      );
+      if (found) {
+        matchedFriend = found;
+      } else {
+        const otherUsersCount = allVisibleUsers.filter(
+          (u: any) => u.id !== currentUserId
+        ).length;
+
+        if (otherUsersCount === 0) {
+          return {
+            status: 'error' as const,
+            message:
+              'Supabase Row Level Security (RLS) is blocking your app from viewing other users in public.users. Please run the SELECT policy SQL in your Supabase SQL Editor.',
+          };
+        }
+      }
+    }
+  }
+
+  if (!matchedFriend) {
+    return {
+      status: 'not_found' as const,
+      message: `No user found with friend code #${targetCore}. Make sure the code exists in your public.users table.`,
+    };
+  }
+
+  if (matchedFriend.id === currentUserId) {
+    return {
+      status: 'self' as const,
+      message: "You can't add yourself as a friend.",
+    };
+  }
+
+  // 4. Check if friendship already exists in either direction
   const { data: existingRows } = await supabase
     .from('friendships')
     .select('id')
     .or(
-      `and(user_id.eq.${params.myUserId},friend_id.eq.${friendUser.id}),and(user_id.eq.${friendUser.id},friend_id.eq.${params.myUserId})`
+      `and(user_id.eq.${currentUserId},friend_id.eq.${matchedFriend.id}),and(user_id.eq.${matchedFriend.id},friend_id.eq.${currentUserId})`
     );
 
   if (existingRows && existingRows.length > 0) {
     return {
       status: 'already_friends' as const,
-      friendName: friendUser.name,
-      message: `${friendUser.name} is already in your friends list!`,
+      friendName: matchedFriend.name,
+      message: `${matchedFriend.name} is already in your friends list!`,
     };
   }
 
+  // 5. Insert the friendship link
   const { error: insertError } = await supabase
     .from('friendships')
-    .insert([{ user_id: params.myUserId, friend_id: friendUser.id }]);
+    .insert([{ user_id: currentUserId, friend_id: matchedFriend.id }]);
 
   if (insertError) {
     return { status: 'error' as const, message: insertError.message };
@@ -303,7 +425,7 @@ export const addFriendByCode = async (params: {
 
   return {
     status: 'added' as const,
-    friendName: friendUser.name,
-    message: `You and ${friendUser.name} are now connected.`,
+    friendName: matchedFriend.name,
+    message: `You and ${matchedFriend.name} are now connected.`,
   };
 };
